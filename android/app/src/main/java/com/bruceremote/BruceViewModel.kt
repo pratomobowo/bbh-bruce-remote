@@ -487,17 +487,45 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
 
                 withContext(Dispatchers.IO) {
                     // The streaming reader only stops when the port closes, so reopen in blocking mode.
+                    // holdInReset keeps the chip in reset from the instant the port opens, so firmware
+                    // running at another baud can't flood the bridge before we sync.
                     link.close()
-                    link.open(device, UsbSerialLink.ROM_BAUD)
+                    link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = true)
                     reopened = true
-                    val loader = EspLoader(
+                    fun newLoader() = EspLoader(
                         io = link.blockingIo(),
                         log = { flashLog(it) },
                         isCancelled = { cancelFlash },
                     )
+                    var loader = newLoader()
                     stage(FlashStage.CONNECT)
-                    val chip = loader.connect()
-                    _flash.update { it.copy(chip = chip) }
+                    // Retry across a full port reopen. Closing + reopening toggles the CP2102 UART
+                    // (IFC_ENABLE off→on) — the strongest bridge reset available without a USB port
+                    // reset — so a wedged bridge gets a real chance to recover before we give up.
+                    var chip: ChipInfo? = null
+                    var lastErr: Exception? = null
+                    for (t in 0 until CONNECT_REOPEN_TRIES) {
+                        if (cancelFlash) throw FlashCancelled()
+                        try {
+                            chip = loader.connect()
+                            break
+                        } catch (e: FlashCancelled) {
+                            throw e
+                        } catch (e: Exception) {
+                            lastErr = e
+                            if (t < CONNECT_REOPEN_TRIES - 1) {
+                                flashLog("Gagal masuk bootloader (${e.message}). Reset port & ulang (${t + 2}/$CONNECT_REOPEN_TRIES)...", LineKind.WARN)
+                                runCatching { link.close() }
+                                Thread.sleep(300)
+                                link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = true)
+                                loader = newLoader()
+                            }
+                        }
+                    }
+                    val chipOk = chip ?: throw (lastErr ?: EspException(
+                        "Gagal masuk mode bootloader. Cabut ESP32, tunggu 5 detik, colok lagi, lalu flash ulang."
+                    ))
+                    _flash.update { it.copy(chip = chipOk) }
                     stage(FlashStage.DETECT)
                     if (s.flashBaud != UsbSerialLink.ROM_BAUD) {
                         try {
@@ -610,6 +638,8 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val MAX_TERMINAL_LINES = 2000
         const val NO_REPLY_MS = 5000
+        /** How many times to (re)open the port and retry the bootloader sync before giving up. */
+        const val CONNECT_REOPEN_TRIES = 3
         const val FLASH_SIZE = 4 * 1024 * 1024
         val FLASH_BAUDS = listOf(115200, 460800, 921600)
     }

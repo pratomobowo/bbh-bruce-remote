@@ -91,24 +91,54 @@ class UsbSerialLink(private val context: Context) {
         }
     }
 
-    fun open(info: UsbDeviceInfo, baud: Int = ROM_BAUD) {
+    /**
+     * Open the port. With [holdInReset] the chip is pulled into reset (EN low) the instant the port
+     * opens, so firmware already running at a different baud cannot flood — and wedge — the USB-serial
+     * bridge before the flasher takes over. Use it for flashing; leave it false for the remote link.
+     */
+    fun open(info: UsbDeviceInfo, baud: Int = ROM_BAUD, holdInReset: Boolean = false) {
         close()
         val driver = driverFor(info)
         val connection = usb.openDevice(driver.device) ?: throw IOException("Tidak bisa membuka USB (izin ditolak?)")
         val p = driver.ports.first()
         p.open(connection)
         p.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        // Both lines released = EN high, IO0 high on the DevKit auto-reset circuit: chip runs normally.
-        runCatching { p.setDTR(false) }
-        runCatching { p.setRTS(false) }
+        if (holdInReset) {
+            // RTS high → EN low on the DevKit auto-reset circuit: hold the chip in reset.
+            runCatching { p.setDTR(false) }
+            runCatching { p.setRTS(true) }
+        } else {
+            // Both lines released = EN high, IO0 high: chip runs normally.
+            runCatching { p.setDTR(false) }
+            runCatching { p.setRTS(false) }
+        }
         port = p
         baudRate = baud
         connectedDevice = info
     }
 
     fun close() {
-        stopReading()
+        val m = ioManager
+        ioManager = null
+        runCatching { m?.setListener(null) }
+        runCatching { m?.stop() }
+        // Closing the port cancels the reader's pending USB request, unblocking its thread.
         runCatching { port?.close() }
+        // Wait for that thread to actually finish before the port can be reopened: a stray read
+        // racing the next open() is enough to corrupt the flash handshake and wedge the bridge.
+        if (m != null) {
+            val deadline = System.currentTimeMillis() + 800
+            while (m.state != SerialInputOutputManager.State.STOPPED &&
+                System.currentTimeMillis() < deadline
+            ) {
+                try {
+                    Thread.sleep(5)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
         port = null
         connectedDevice = null
     }
