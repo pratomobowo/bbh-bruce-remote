@@ -29,10 +29,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest -PfirmwareRepo=${{ github.repository }}
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest -PfirmwareRepo=${{ github.repository }} 2>&1 | tee ../gradle.log
 
       - name: Build APK
-        run: ./gradlew --no-daemon assembleDebug -PfirmwareRepo=${{ github.repository }}
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug -PfirmwareRepo=${{ github.repository }} 2>&1 | tee -a ../gradle.log
+
+      - name: Report errors
+        if: failure()
+        run: |
+          # Job logs need auth to read; annotations are public, so surface the errors there.
+          msg=$(grep -E "^e: |error:|FAILED|AssertionError|Exception|expected:|What went wrong|^> " ../gradle.log \
+            | grep -v "^> Task" | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Gradle::${msg}"
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            [ -f "$f" ] || continue
+            fails=$(grep -A3 "<failure" "$f" | head -20 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            [ -n "$fails" ] && echo "::error title=$(basename $f)::${fails}"
+          done
+          true
 
       - name: Collect
         run: |
