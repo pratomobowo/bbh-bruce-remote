@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -39,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bruceremote.BruceViewModel
 import com.bruceremote.LinkStatus
@@ -170,15 +174,25 @@ private fun OfflineState(vm: BruceViewModel, status: LinkStatus, onOpenLink: () 
 @Composable
 private fun MirrorPanel(vm: BruceViewModel, modifier: Modifier, onCollapse: (() -> Unit)? = null) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val version by vm.screenVersion.collectAsStateWithLifecycle()
     val live by vm.screenLive.collectAsStateWithLifecycle()
+    // Native text is the default: it reads Bruce's non-menu screens cleanly. The pixel view is a
+    // raw fallback for debugging exactly what the device drew.
+    var raw by rememberSaveable { mutableStateOf(false) }
 
     CyberPanel(
         modifier,
-        title = "Screen mirror",
+        title = "Layar Bruce",
         contentPadding = 12.dp,
         trailing = {
             if (live && settings.mirror) LiveBadge()
+            if (settings.mirror) {
+                NeonChip(
+                    if (raw) "PIXEL" else "TEKS",
+                    if (raw) Cyber.Violet else Cyber.Cyan,
+                    modifier = Modifier.padding(start = 6.dp),
+                    onClick = { raw = !raw },
+                )
+            }
             Switch(
                 checked = settings.mirror,
                 onCheckedChange = { vm.setMirror(it) },
@@ -195,49 +209,97 @@ private fun MirrorPanel(vm: BruceViewModel, modifier: Modifier, onCollapse: (() 
             }
         },
     ) {
-        val bmp = vm.renderer.bitmap
-        val ratio = bmp.width.toFloat() / bmp.height.toFloat()
-        val shape = rememberChamfer(10.dp)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio.coerceIn(0.5f, 2.5f))
-                .clip(shape)
-                .background(Color.Black)
-                .border(1.dp, Cyber.Cyan.copy(alpha = 0.35f), shape),
-        ) {
-            if (settings.mirror) {
-                Canvas(Modifier.fillMaxSize()) {
-                    @Suppress("UNUSED_EXPRESSION") version
-                    val b = vm.renderer.bitmap
-                    drawImage(
-                        b.asImageBitmap(),
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(b.width, b.height),
-                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-                        filterQuality = FilterQuality.None,
-                    )
-                    // CRT scanlines
-                    var y = 0f
-                    val step = 3.dp.toPx()
-                    while (y < size.height) {
-                        drawLine(Color.Black.copy(alpha = 0.18f), Offset(0f, y), Offset(size.width, y), 1f)
-                        y += step
-                    }
-                    drawRect(
-                        Brush.radialGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
-                            center = center, radius = size.maxDimension * 0.75f,
-                        )
+        if (!settings.mirror) {
+            val shape = rememberChamfer(10.dp)
+            Box(
+                Modifier.fillMaxWidth().height(90.dp).clip(shape)
+                    .background(Color.Black).border(1.dp, Cyber.Line, shape),
+            ) { HintOverlay("Layar mati — pakai daftar menu di bawah") }
+        } else if (raw) {
+            PixelMirror(vm, live)
+        } else {
+            NativeScreen(vm, live)
+        }
+    }
+}
+
+/** Bruce's screen as native text rows, rebuilt from the draw stream. */
+@Composable
+private fun NativeScreen(vm: BruceViewModel, live: Boolean) {
+    val version by vm.screenTextVersion.collectAsStateWithLifecycle()
+    val rows = remember(version) { vm.screenText.snapshot() }
+    val shape = rememberChamfer(10.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(180.dp)
+            .clip(shape)
+            .background(Color(0xFF02060A))
+            .border(1.dp, Cyber.Cyan.copy(alpha = 0.35f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        if (rows.isEmpty()) {
+            HintOverlay(
+                if (live) "Bruce di menu — lihat daftar di bawah.\nLayar teks muncul saat fitur jalan (scan, status)."
+                else "Tekan tombol navigasi untuk memuat layar",
+            )
+        } else {
+            val scroll = rememberScrollState()
+            LaunchedEffect(version) { scroll.animateScrollTo(scroll.maxValue) }
+            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                rows.forEach { row ->
+                    Text(
+                        row.text,
+                        style = CyberType.Small.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                        color = screenColor(row.color),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!live) {
-                    HintOverlay("Tekan tombol navigasi untuk memuat layar")
-                }
-            } else {
-                HintOverlay("Mirror mati — pakai daftar menu di bawah")
             }
         }
+    }
+}
+
+/** Raw pixel reproduction of the device framebuffer, with CRT styling. For debugging. */
+@Composable
+private fun PixelMirror(vm: BruceViewModel, live: Boolean) {
+    val version by vm.screenVersion.collectAsStateWithLifecycle()
+    val bmp = vm.renderer.bitmap
+    val ratio = bmp.width.toFloat() / bmp.height.toFloat()
+    val shape = rememberChamfer(10.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio.coerceIn(0.5f, 2.5f))
+            .clip(shape)
+            .background(Color.Black)
+            .border(1.dp, Cyber.Violet.copy(alpha = 0.35f), shape),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            @Suppress("UNUSED_EXPRESSION") version
+            val b = vm.renderer.bitmap
+            drawImage(
+                b.asImageBitmap(),
+                srcOffset = IntOffset.Zero,
+                srcSize = IntSize(b.width, b.height),
+                dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                filterQuality = FilterQuality.None,
+            )
+            var y = 0f
+            val step = 3.dp.toPx()
+            while (y < size.height) {
+                drawLine(Color.Black.copy(alpha = 0.18f), Offset(0f, y), Offset(size.width, y), 1f)
+                y += step
+            }
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
+                    center = center, radius = size.maxDimension * 0.75f,
+                )
+            )
+        }
+        if (!live) HintOverlay("Tekan tombol navigasi untuk memuat layar")
     }
 }
 
@@ -290,14 +352,69 @@ private fun MenuPanel(vm: BruceViewModel, modifier: Modifier, onExpandMirror: ((
                 NeonProgress(0f, indeterminate = true, color = Cyber.Magenta)
             }
         } else if (m.options.isEmpty()) {
-            Text(
-                "Tidak ada opsi. Bruce sedang menjalankan fitur. Pakai D-pad atau BACK untuk keluar.",
-                style = CyberType.Small, color = Cyber.TextDim, modifier = Modifier.padding(vertical = 12.dp),
-            )
+            RunningFeatureState(vm)
         } else {
             MenuList(m, onChoose = vm::choose)
         }
     }
+}
+
+/** Shown when Bruce is inside a running feature (scan, attack, status) with no selectable options. */
+@Composable
+private fun RunningFeatureState(vm: BruceViewModel) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val version by vm.screenTextVersion.collectAsStateWithLifecycle()
+    val rows = remember(version) { vm.screenText.snapshot() }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(7.dp).clip(rememberChamfer(2.dp)).background(Cyber.Lime))
+            Spacer(Modifier.width(8.dp))
+            Text("FITUR AKTIF", style = CyberType.Label, color = Cyber.Lime)
+        }
+        if (rows.isNotEmpty()) {
+            val scroll = rememberScrollState()
+            LaunchedEffect(version) { scroll.animateScrollTo(scroll.maxValue) }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .clip(rememberChamfer(8.dp))
+                    .background(Color(0xFF02060A))
+                    .border(1.dp, Cyber.Lime.copy(alpha = 0.3f), rememberChamfer(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .verticalScroll(scroll),
+            ) {
+                rows.forEach { row ->
+                    Text(
+                        row.text,
+                        style = CyberType.Small.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                        color = screenColor(row.color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            Text(
+                if (settings.mirror) "Bruce sedang menjalankan fitur. Status layar akan muncul di sini."
+                else "Nyalakan \"Layar Bruce\" di atas untuk melihat status fitur yang sedang jalan.",
+                style = CyberType.Small, color = Cyber.TextDim,
+            )
+        }
+        Text(
+            "Pakai D-pad untuk navigasi di dalam fitur, atau BACK untuk keluar.",
+            style = CyberType.Small, color = Cyber.TextFaint,
+        )
+    }
+}
+
+/**
+ * Maps a device RGB color (already ARGB) to something readable on the near-black panel. Bruce's
+ * default foreground is white/light, which is fine; only (near-)black would vanish, so lift that.
+ */
+private fun screenColor(argb: Int): Color {
+    val rgb = argb and 0xFFFFFF
+    val lum = (rgb shr 16 and 0xFF) + (rgb shr 8 and 0xFF) + (rgb and 0xFF)
+    return if (lum < 40) Cyber.Text else Color(0xFF000000.toInt() or rgb)
 }
 
 @Composable

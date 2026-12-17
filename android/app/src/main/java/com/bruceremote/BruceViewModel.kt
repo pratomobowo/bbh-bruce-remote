@@ -106,8 +106,11 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     val menu: StateFlow<BruceMenu?> = _menu.asStateFlow()
 
     val renderer = ScreenRenderer()
+    val screenText = ScreenText()
     private val _screenVersion = MutableStateFlow(0)
     val screenVersion: StateFlow<Int> = _screenVersion.asStateFlow()
+    private val _screenTextVersion = MutableStateFlow(0)
+    val screenTextVersion: StateFlow<Int> = _screenTextVersion.asStateFlow()
     private val _screenLive = MutableStateFlow(false)
     val screenLive: StateFlow<Boolean> = _screenLive.asStateFlow()
     // True when we are connected and polling but Bruce has gone quiet (crash / bootloop / wrong baud).
@@ -281,12 +284,16 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         var count = 0
         var p: ByteArray? = first
         while (p != null && count < 2000) {
-            DrawOp.decode(p)?.let { renderer.apply(it) }
+            DrawOp.decode(p)?.let {
+                renderer.apply(it)
+                screenText.apply(it)
+            }
             count++
             p = packetChannel.tryReceive().getOrNull()
         }
         _screenLive.value = true
         _screenVersion.update { it + 1 }
+        if (screenText.consumeChanged()) _screenTextVersion.update { it + 1 }
     }
 
     private fun appendTerminal(lines: List<TermLine>) {
@@ -379,7 +386,9 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         if (_link.value.status != LinkStatus.ONLINE) return
         if (on) {
             renderer.clear()
+            screenText.clear()
             _screenVersion.update { it + 1 }
+            _screenTextVersion.update { it + 1 }
             write("display start")
         } else {
             write("display stop")
