@@ -1,0 +1,349 @@
+package com.bruceremote.ui.screens
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bruceremote.BruceViewModel
+import com.bruceremote.LinkStatus
+import com.bruceremote.bruce.BruceMenu
+import com.bruceremote.ui.components.CyberPanel
+import com.bruceremote.ui.components.DPad
+import com.bruceremote.ui.components.NeonButton
+import com.bruceremote.ui.components.NeonChip
+import com.bruceremote.ui.components.NeonProgress
+import com.bruceremote.ui.components.rememberChamfer
+import com.bruceremote.ui.theme.Cyber
+import com.bruceremote.ui.theme.CyberType
+
+@Composable
+fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
+    val link by vm.linkState.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        vm.setRemoteVisible(true)
+        onDispose { vm.setRemoteVisible(false) }
+    }
+
+    if (link.status != LinkStatus.ONLINE) {
+        OfflineState(vm, link.status, onOpenLink)
+        return
+    }
+
+    if (wide) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1.15f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                MirrorPanel(vm, Modifier.fillMaxWidth())
+                ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 210.dp)
+            }
+            MenuPanel(vm, Modifier.weight(1f).fillMaxSize())
+        }
+    } else {
+        var showMirror by rememberSaveable { mutableStateOf(true) }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showMirror) MirrorPanel(vm, Modifier.fillMaxWidth(), onCollapse = { showMirror = false })
+            MenuPanel(
+                vm, Modifier.weight(1f).fillMaxWidth(),
+                onExpandMirror = if (showMirror) null else ({ showMirror = true }),
+            )
+            ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 168.dp)
+        }
+    }
+}
+
+@Composable
+private fun OfflineState(vm: BruceViewModel, status: LinkStatus, onOpenLink: () -> Unit) {
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CyberPanel(Modifier.padding(8.dp).width(460.dp), title = "No signal", accent = Cyber.Magenta) {
+            val t = rememberInfiniteTransition(label = "nosig")
+            val a by t.animateFloat(0.3f, 1f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a")
+            Text(
+                when (status) {
+                    LinkStatus.CONNECTING -> "MENGHUBUNGKAN..."
+                    LinkStatus.FLASHING -> "SEDANG FLASH..."
+                    else -> "ESP32 TIDAK TERHUBUNG"
+                },
+                style = CyberType.Heading, color = Cyber.Magenta, modifier = Modifier.alpha(a),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "1. Colok ESP32 ke HP/tablet pakai kabel data + adaptor OTG.\n" +
+                    "2. Izinkan akses USB saat diminta.\n" +
+                    "3. Belum ada Bruce? Buka tab FLASH dulu.",
+                style = CyberType.Small, color = Cyber.TextDim,
+            )
+            Spacer(Modifier.height(16.dp))
+            if (status == LinkStatus.CONNECTING || status == LinkStatus.FLASHING) {
+                NeonProgress(0f, indeterminate = true, color = Cyber.Magenta)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (devices.isNotEmpty()) {
+                        NeonButton("Connect", onClick = { vm.connect(devices.first()) }, filled = true, accent = Cyber.Lime)
+                    }
+                    NeonButton("Devices", onClick = { vm.refreshDevices(); onOpenLink() })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MirrorPanel(vm: BruceViewModel, modifier: Modifier, onCollapse: (() -> Unit)? = null) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val version by vm.screenVersion.collectAsStateWithLifecycle()
+    val live by vm.screenLive.collectAsStateWithLifecycle()
+
+    CyberPanel(
+        modifier,
+        title = "Screen mirror",
+        contentPadding = 12.dp,
+        trailing = {
+            if (live && settings.mirror) LiveBadge()
+            Switch(
+                checked = settings.mirror,
+                onCheckedChange = { vm.setMirror(it) },
+                modifier = Modifier.padding(start = 8.dp),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Cyber.Bg, checkedTrackColor = Cyber.Cyan,
+                    uncheckedTrackColor = Cyber.Surface, uncheckedBorderColor = Cyber.Line,
+                ),
+            )
+            if (onCollapse != null) {
+                IconButton(onClick = onCollapse, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowUp, "Sembunyikan", tint = Cyber.TextDim)
+                }
+            }
+        },
+    ) {
+        val bmp = vm.renderer.bitmap
+        val ratio = bmp.width.toFloat() / bmp.height.toFloat()
+        val shape = rememberChamfer(10.dp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(ratio.coerceIn(0.5f, 2.5f))
+                .clip(shape)
+                .background(Color.Black)
+                .border(1.dp, Cyber.Cyan.copy(alpha = 0.35f), shape),
+        ) {
+            if (settings.mirror) {
+                Canvas(Modifier.fillMaxSize()) {
+                    @Suppress("UNUSED_EXPRESSION") version
+                    val b = vm.renderer.bitmap
+                    drawImage(
+                        b.asImageBitmap(),
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(b.width, b.height),
+                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                        filterQuality = FilterQuality.None,
+                    )
+                    // CRT scanlines
+                    var y = 0f
+                    val step = 3.dp.toPx()
+                    while (y < size.height) {
+                        drawLine(Color.Black.copy(alpha = 0.18f), Offset(0f, y), Offset(size.width, y), 1f)
+                        y += step
+                    }
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f)),
+                            center = center, radius = size.maxDimension * 0.75f,
+                        )
+                    )
+                }
+                if (!live) {
+                    HintOverlay("Tekan tombol navigasi untuk memuat layar")
+                }
+            } else {
+                HintOverlay("Mirror mati — pakai daftar menu di bawah")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveBadge() {
+    val t = rememberInfiniteTransition(label = "live")
+    val a by t.animateFloat(0.35f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "a")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).alpha(a).clip(rememberChamfer(2.dp)).background(Cyber.Red))
+        Spacer(Modifier.width(5.dp))
+        Text("LIVE", style = CyberType.Label, color = Cyber.Red)
+    }
+}
+
+@Composable
+private fun HintOverlay(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text, style = CyberType.Small, color = Cyber.TextDim, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(24.dp),
+        )
+    }
+}
+
+@Composable
+private fun MenuPanel(vm: BruceViewModel, modifier: Modifier, onExpandMirror: (() -> Unit)? = null) {
+    val menu by vm.menu.collectAsStateWithLifecycle()
+    CyberPanel(
+        modifier,
+        title = menu?.title?.ifBlank { null } ?: "Menu",
+        accent = Cyber.Magenta,
+        contentPadding = 12.dp,
+        trailing = {
+            menu?.let { NeonChip(it.typeLabel, Cyber.Magenta) }
+            if (onExpandMirror != null) {
+                IconButton(onClick = onExpandMirror, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowDown, "Tampilkan layar", tint = Cyber.TextDim)
+                }
+            }
+            IconButton(onClick = { vm.refreshMenu() }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Refresh, "Refresh", tint = Cyber.TextDim)
+            }
+        },
+    ) {
+        val m = menu
+        if (m == null) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+                Text("Menunggu data menu dari Bruce...", style = CyberType.Small, color = Cyber.TextDim)
+                Spacer(Modifier.height(10.dp))
+                NeonProgress(0f, indeterminate = true, color = Cyber.Magenta)
+            }
+        } else if (m.options.isEmpty()) {
+            Text(
+                "Tidak ada opsi. Bruce sedang menjalankan fitur. Pakai D-pad atau BACK untuk keluar.",
+                style = CyberType.Small, color = Cyber.TextDim, modifier = Modifier.padding(vertical = 12.dp),
+            )
+        } else {
+            MenuList(m, onChoose = vm::choose)
+        }
+    }
+}
+
+@Composable
+private fun MenuList(menu: BruceMenu, onChoose: (Int) -> Unit) {
+    val state = rememberLazyListState()
+    LaunchedEffect(menu.active, menu.options.size) {
+        val target = (menu.active - 2).coerceAtLeast(0)
+        if (target < menu.options.size) state.animateScrollToItem(target)
+    }
+    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(menu.options, key = { i, label -> "$i:$label" }) { i, label ->
+            MenuRow(i, label, i == menu.active) { onChoose(i) }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(index: Int, label: String, active: Boolean, onClick: () -> Unit) {
+    val shape = rememberChamfer(8.dp)
+    val accent = if (active) Cyber.Cyan else Cyber.Line
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (active) Brush.horizontalGradient(listOf(Cyber.Cyan.copy(alpha = 0.22f), Cyber.Cyan.copy(alpha = 0.03f)))
+                else Brush.horizontalGradient(listOf(Cyber.Surface.copy(alpha = 0.6f), Cyber.Surface.copy(alpha = 0.6f)))
+            )
+            .border(1.dp, accent.copy(alpha = if (active) 0.8f else 0.6f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(3.dp).height(18.dp).background(if (active) Cyber.Cyan else Color.Transparent))
+        Spacer(Modifier.width(10.dp))
+        Text("%02d".format(index), style = CyberType.Small, color = if (active) Cyber.Cyan else Cyber.TextFaint)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            label, style = if (active) CyberType.BodyBold else CyberType.Body,
+            color = if (active) Cyber.Text else Cyber.TextDim,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Text(if (active) "◆" else "›", style = CyberType.Body, color = if (active) Cyber.Cyan else Cyber.TextFaint)
+    }
+}
+
+@Composable
+private fun ControlDeck(vm: BruceViewModel, modifier: Modifier, padSize: androidx.compose.ui.unit.Dp) {
+    CyberPanel(modifier, title = "Control", contentPadding = 12.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            DPad(
+                onUp = { vm.nav("up") },
+                onDown = { vm.nav("down") },
+                onLeft = { vm.nav("prev") },
+                onRight = { vm.nav("next") },
+                onOk = { vm.nav("sel") },
+                size = padSize,
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeonButton(
+                    "Back", onClick = { vm.nav("esc") }, icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    accent = Cyber.Amber, modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NeonButton("Pg ◀", onClick = { vm.nav("prevpage") }, compact = true, modifier = Modifier.weight(1f))
+                    NeonButton("Pg ▶", onClick = { vm.nav("nextpage") }, compact = true, modifier = Modifier.weight(1f))
+                }
+                NeonButton(
+                    "Refresh", onClick = { vm.refreshMenu() }, icon = Icons.Filled.Refresh,
+                    compact = true, accent = Cyber.Violet, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}

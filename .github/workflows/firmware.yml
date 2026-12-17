@@ -1,0 +1,90 @@
+name: Firmware (Bruce ESP32 headless)
+
+on:
+  push:
+    branches: [main]
+    paths: [firmware/**, .github/workflows/firmware.yml]
+    tags: ["v*"]
+  pull_request:
+    paths: [firmware/**, .github/workflows/firmware.yml]
+  workflow_dispatch:
+    inputs:
+      bruce_ref:
+        description: "Bruce commit/branch/tag to build (empty = firmware/BRUCE_REF)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PIO_ENV: esp32-headless
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve Bruce ref
+        id: ref
+        run: |
+          ref="${{ github.event.inputs.bruce_ref }}"
+          [ -z "$ref" ] && ref="$(tr -d '[:space:]' < firmware/BRUCE_REF)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Bruce
+        uses: actions/checkout@v4
+        with:
+          repository: pr3y/Bruce
+          ref: ${{ steps.ref.outputs.ref }}
+          path: bruce
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Add headless board
+        run: cp -r firmware/boards/esp32-headless bruce/boards/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('bruce/platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install platformio esptool intelhex requests
+
+      - name: Stamp version
+        working-directory: bruce
+        run: |
+          version="$(git rev-parse --short=7 HEAD)-headless"
+          sed -i "s/-DBRUCE_VERSION=/-DBRUCE_VERSION='\"$version\"' ; /g" platformio.ini
+
+      - name: Build
+        working-directory: bruce
+        run: |
+          set -o pipefail
+          pio run -e "$PIO_ENV" | tee build.log
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp "bruce/Bruce-$PIO_ENV.bin" out/
+          (cd out && sha256sum "Bruce-$PIO_ENV.bin" > "Bruce-$PIO_ENV.bin.sha256")
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bruce-${{ env.PIO_ENV }}
+          path: out/*
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*

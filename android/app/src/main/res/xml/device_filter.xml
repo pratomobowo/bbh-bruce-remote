@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Silicon Labs CP210x (ESP32 DevKitC) -->
+    <usb-device vendor-id="4292" product-id="60000" />
+    <!-- WCH CH340 / CH341 -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <usb-device vendor-id="6790" product-id="21795" />
+    <!-- WCH CH9102 / CH343 -->
+    <usb-device vendor-id="6790" product-id="21972" />
+    <usb-device vendor-id="6790" product-id="21971" />
+    <!-- FTDI FT232R / FT2232 -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" product-id="24592" />
+    <!-- Espressif USB-Serial/JTAG (S3/C3 native USB) -->
+    <usb-device vendor-id="12346" product-id="4097" />
+</resources>

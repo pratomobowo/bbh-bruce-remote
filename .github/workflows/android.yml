@@ -1,0 +1,52 @@
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: [android/**, .github/workflows/android.yml]
+    tags: ["v*"]
+  pull_request:
+    paths: [android/**, .github/workflows/android.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest -PfirmwareRepo=${{ github.repository }}
+
+      - name: Build APK
+        run: ./gradlew --no-daemon assembleDebug -PfirmwareRepo=${{ github.repository }}
+
+      - name: Collect
+        run: |
+          mkdir -p ../out
+          cp app/build/outputs/apk/debug/app-debug.apk ../out/BruceRemote.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BruceRemote-apk
+          path: out/BruceRemote.apk
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/BruceRemote.apk

@@ -1,0 +1,591 @@
+package com.bruceremote
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.bruceremote.bruce.BruceLines
+import com.bruceremote.bruce.BruceMenu
+import com.bruceremote.bruce.BruceStreamParser
+import com.bruceremote.bruce.DrawOp
+import com.bruceremote.bruce.LineKind
+import com.bruceremote.bruce.ScreenRenderer
+import com.bruceremote.esp.ChipInfo
+import com.bruceremote.esp.EspException
+import com.bruceremote.esp.EspLoader
+import com.bruceremote.esp.FirmwareDownloader
+import com.bruceremote.esp.FirmwareImage
+import com.bruceremote.esp.FlashCancelled
+import com.bruceremote.esp.FlashStage
+import com.bruceremote.esp.ImageKind
+import com.bruceremote.serial.UsbDeviceInfo
+import com.bruceremote.serial.UsbSerialLink
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class LinkStatus { OFFLINE, CONNECTING, ONLINE, FLASHING }
+
+data class LinkState(
+    val status: LinkStatus = LinkStatus.OFFLINE,
+    val device: UsbDeviceInfo? = null,
+    val baud: Int = UsbSerialLink.DEFAULT_BAUD,
+)
+
+data class TermLine(val id: Long, val text: String, val kind: LineKind, val time: Long)
+
+data class FlashUi(
+    val running: Boolean = false,
+    val stage: FlashStage? = null,
+    val doneBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val speedKBps: Float = 0f,
+    val chip: ChipInfo? = null,
+    val resultOk: Boolean? = null,
+    val resultMessage: String? = null,
+) {
+    val progress: Float get() = if (totalBytes > 0) (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+}
+
+sealed interface FirmwareChoice {
+    data object Release : FirmwareChoice
+    data class LocalFile(val uri: Uri, val name: String, val size: Long) : FirmwareChoice
+}
+
+data class Settings(
+    val mirror: Boolean = true,
+    val autoRefresh: Boolean = true,
+    val hideNoise: Boolean = true,
+    val flashBaud: Int = 460800,
+    val verify: Boolean = true,
+    val firmwareUrl: String = DEFAULT_FIRMWARE_URL,
+    val offsetOverride: Int? = null,
+) {
+    companion object {
+        val DEFAULT_FIRMWARE_URL =
+            "https://github.com/${BuildConfig.FIRMWARE_REPO}/releases/latest/download/Bruce-esp32-headless.bin"
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BruceViewModel(app: Application) : AndroidViewModel(app) {
+    private val link = UsbSerialLink(app)
+    private val prefs = app.getSharedPreferences("bruce_remote", Context.MODE_PRIVATE)
+    private val serialWriter = Dispatchers.IO.limitedParallelism(1)
+
+    private val _devices = MutableStateFlow<List<UsbDeviceInfo>>(emptyList())
+    val devices: StateFlow<List<UsbDeviceInfo>> = _devices.asStateFlow()
+
+    private val _link = MutableStateFlow(LinkState())
+    val linkState: StateFlow<LinkState> = _link.asStateFlow()
+
+    private val _menu = MutableStateFlow<BruceMenu?>(null)
+    val menu: StateFlow<BruceMenu?> = _menu.asStateFlow()
+
+    val renderer = ScreenRenderer()
+    private val _screenVersion = MutableStateFlow(0)
+    val screenVersion: StateFlow<Int> = _screenVersion.asStateFlow()
+    private val _screenLive = MutableStateFlow(false)
+    val screenLive: StateFlow<Boolean> = _screenLive.asStateFlow()
+
+    private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
+    val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
+
+    private val _flash = MutableStateFlow(FlashUi())
+    val flash: StateFlow<FlashUi> = _flash.asStateFlow()
+    private val _flashLog = MutableStateFlow<List<TermLine>>(emptyList())
+    val flashLog: StateFlow<List<TermLine>> = _flashLog.asStateFlow()
+
+    private val _firmware = MutableStateFlow<FirmwareChoice>(FirmwareChoice.Release)
+    val firmware: StateFlow<FirmwareChoice> = _firmware.asStateFlow()
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<Settings> = _settings.asStateFlow()
+
+    private val _rxPulse = MutableStateFlow(0L)
+    val rxPulse: StateFlow<Long> = _rxPulse.asStateFlow()
+    private val _txPulse = MutableStateFlow(0L)
+    val txPulse: StateFlow<Long> = _txPulse.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val lineChannel = Channel<String>(Channel.UNLIMITED)
+    private val packetChannel = Channel<ByteArray>(Channel.UNLIMITED)
+    private val parser = BruceStreamParser(
+        onLine = { lineChannel.trySend(it) },
+        onPacket = { packetChannel.trySend(it) },
+    )
+    @Volatile private var lastRxAt = 0L
+    @Volatile private var lastTxAt = 0L
+    private var lineId = 0L
+    private val flashLineId = java.util.concurrent.atomic.AtomicLong()
+    private var remoteVisible = false
+    private var flashJob: Job? = null
+    @Volatile private var cancelFlash = false
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device: UsbDevice? = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            }
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> onUsbAttached()
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                    if (link.isDevice(device) && _link.value.status != LinkStatus.FLASHING) {
+                        disconnect("Kabel USB dicabut")
+                    }
+                    refreshDevices()
+                }
+            }
+        }
+    }
+
+    init {
+        ContextCompat.registerReceiver(
+            app,
+            usbReceiver,
+            IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        viewModelScope.launch { for (first in lineChannel) handleLines(first) }
+        viewModelScope.launch { for (first in packetChannel) handlePackets(first) }
+        viewModelScope.launch { idleFlushLoop() }
+        viewModelScope.launch { pollLoop() }
+        refreshDevices()
+    }
+
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(usbReceiver) }
+        link.close()
+    }
+
+    // ------------------------------------------------------------------ devices / link
+
+    fun refreshDevices() {
+        _devices.value = runCatching { link.listDevices() }.getOrDefault(emptyList())
+    }
+
+    fun onUsbAttached() {
+        refreshDevices()
+        val st = _link.value.status
+        if (st == LinkStatus.OFFLINE) _devices.value.singleOrNull()?.let { connect(it) }
+    }
+
+    fun connect(device: UsbDeviceInfo) {
+        if (_link.value.status == LinkStatus.CONNECTING || _link.value.status == LinkStatus.FLASHING) return
+        viewModelScope.launch {
+            _link.value = LinkState(LinkStatus.CONNECTING, device)
+            try {
+                if (!link.requestPermission(device)) {
+                    _link.value = LinkState()
+                    toast("Izin USB ditolak")
+                    return@launch
+                }
+                withContext(Dispatchers.IO) { link.open(device) }
+                startStreaming()
+                _link.value = LinkState(LinkStatus.ONLINE, device, link.baudRate)
+                system("Terhubung ke ${device.name} (${device.chip}) @ ${link.baudRate}")
+                delay(500)
+                if (_settings.value.mirror) setMirror(true) else refreshMenu()
+            } catch (e: Exception) {
+                link.close()
+                _link.value = LinkState()
+                toast("Gagal konek: ${e.message}")
+            }
+        }
+    }
+
+    fun disconnect(reason: String? = null) {
+        link.close()
+        _link.value = LinkState()
+        _menu.value = null
+        _screenLive.value = false
+        reason?.let { toast(it); system(it) }
+        refreshDevices()
+    }
+
+    private fun startStreaming() {
+        link.startReading(
+            onData = { bytes ->
+                lastRxAt = System.currentTimeMillis()
+                synchronized(parser) { parser.feed(bytes) }
+                _rxPulse.value = lastRxAt
+            },
+            onError = { e ->
+                viewModelScope.launch {
+                    if (_link.value.status == LinkStatus.ONLINE) disconnect("Koneksi terputus: ${e.message ?: "USB error"}")
+                }
+            },
+        )
+    }
+
+    // ------------------------------------------------------------------ incoming data
+
+    private fun handleLines(first: String) {
+        val batch = mutableListOf(first)
+        while (true) batch += lineChannel.tryReceive().getOrNull() ?: break
+        val hide = _settings.value.hideNoise
+        val added = mutableListOf<TermLine>()
+        for (raw in batch) {
+            val line = BruceLines.clean(raw)
+            BruceMenu.extract(line)?.let { json ->
+                BruceMenu.parse(json)?.let { m ->
+                    _menu.value = m
+                    if (m.width > 0 && m.height > 0 && (renderer.width != m.width || renderer.height != m.height)) {
+                        renderer.resize(m.width, m.height)
+                        _screenVersion.update { it + 1 }
+                    }
+                }
+            }
+            if (line.isBlank()) continue
+            if (hide && BruceLines.isRemoteNoise(line)) continue
+            added += TermLine(lineId++, line, BruceLines.kindOf(line), System.currentTimeMillis())
+        }
+        if (added.isNotEmpty()) appendTerminal(added)
+    }
+
+    private fun handlePackets(first: ByteArray) {
+        var count = 0
+        var p: ByteArray? = first
+        while (p != null && count < 2000) {
+            DrawOp.decode(p)?.let { renderer.apply(it) }
+            count++
+            p = packetChannel.tryReceive().getOrNull()
+        }
+        _screenLive.value = true
+        _screenVersion.update { it + 1 }
+    }
+
+    private fun appendTerminal(lines: List<TermLine>) {
+        _terminal.update { (it + lines).takeLast(MAX_TERMINAL_LINES) }
+    }
+
+    private suspend fun idleFlushLoop() {
+        while (viewModelScope.isActive) {
+            delay(250)
+            if (lastRxAt != 0L && System.currentTimeMillis() - lastRxAt > 200) {
+                synchronized(parser) { parser.flushPending() }
+            }
+        }
+    }
+
+    private suspend fun pollLoop() {
+        while (viewModelScope.isActive) {
+            delay(1500)
+            val s = _settings.value
+            if (_link.value.status == LinkStatus.ONLINE && s.autoRefresh && remoteVisible &&
+                System.currentTimeMillis() - lastTxAt > 1200
+            ) {
+                write("optionsJSON")
+            }
+        }
+    }
+
+    fun setRemoteVisible(visible: Boolean) {
+        remoteVisible = visible
+        if (visible) refreshMenu()
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    private fun write(cmd: String) {
+        if (_link.value.status != LinkStatus.ONLINE) return
+        lastTxAt = System.currentTimeMillis()
+        _txPulse.value = lastTxAt
+        viewModelScope.launch(serialWriter) {
+            try {
+                link.write((cmd + "\n").toByteArray())
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { toast("Gagal kirim: ${e.message}") }
+            }
+        }
+    }
+
+    fun sendCommand(cmd: String) {
+        val c = cmd.trim()
+        if (c.isEmpty()) return
+        if (_link.value.status != LinkStatus.ONLINE) {
+            toast("Belum terhubung ke ESP32")
+            return
+        }
+        appendTerminal(listOf(TermLine(lineId++, "> $c", LineKind.SENT, System.currentTimeMillis())))
+        write(c)
+        refreshSoon(600)
+    }
+
+    fun nav(action: String) {
+        write("nav $action")
+        refreshSoon(350)
+    }
+
+    fun choose(index: Int) {
+        _menu.update { it?.copy(active = index) }
+        write("options $index")
+        refreshSoon(500)
+    }
+
+    fun refreshMenu() = write("optionsJSON")
+
+    private fun refreshSoon(ms: Long) {
+        viewModelScope.launch {
+            delay(ms)
+            refreshMenu()
+        }
+    }
+
+    fun setMirror(on: Boolean) {
+        updateSettings { it.copy(mirror = on) }
+        if (_link.value.status != LinkStatus.ONLINE) return
+        if (on) {
+            renderer.clear()
+            _screenVersion.update { it + 1 }
+            write("display start")
+        } else {
+            write("display stop")
+            _screenLive.value = false
+        }
+        refreshSoon(700)
+    }
+
+    fun clearTerminal() {
+        _terminal.value = emptyList()
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    fun updateSettings(change: (Settings) -> Settings) {
+        val s = change(_settings.value)
+        _settings.value = s
+        prefs.edit()
+            .putBoolean("mirror", s.mirror)
+            .putBoolean("autoRefresh", s.autoRefresh)
+            .putBoolean("hideNoise", s.hideNoise)
+            .putInt("flashBaud", s.flashBaud)
+            .putBoolean("verify", s.verify)
+            .putString("firmwareUrl", s.firmwareUrl)
+            .putInt("offsetOverride", s.offsetOverride ?: -1)
+            .apply()
+    }
+
+    private fun loadSettings(): Settings {
+        val d = Settings()
+        return Settings(
+            mirror = prefs.getBoolean("mirror", d.mirror),
+            autoRefresh = prefs.getBoolean("autoRefresh", d.autoRefresh),
+            hideNoise = prefs.getBoolean("hideNoise", d.hideNoise),
+            flashBaud = prefs.getInt("flashBaud", d.flashBaud),
+            verify = prefs.getBoolean("verify", d.verify),
+            firmwareUrl = prefs.getString("firmwareUrl", null)?.takeIf { it.isNotBlank() } ?: d.firmwareUrl,
+            offsetOverride = prefs.getInt("offsetOverride", -1).takeIf { it >= 0 },
+        )
+    }
+
+    // ------------------------------------------------------------------ flashing
+
+    fun chooseRelease() {
+        _firmware.value = FirmwareChoice.Release
+    }
+
+    fun chooseFile(uri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        var name = uri.lastPathSegment ?: "firmware.bin"
+        var size = -1L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0) ?: name
+                    size = c.getLong(1)
+                }
+            }
+        }
+        _firmware.value = FirmwareChoice.LocalFile(uri, name, size)
+    }
+
+    fun cancelFlash() {
+        cancelFlash = true
+    }
+
+    fun startFlash() {
+        if (flashJob?.isActive == true) return
+        val device = _link.value.device ?: _devices.value.firstOrNull()
+        if (device == null) {
+            toast("Colok ESP32 dulu lewat kabel OTG")
+            return
+        }
+        cancelFlash = false
+        _flashLog.value = emptyList()
+        _flash.value = FlashUi(running = true)
+        val choice = _firmware.value
+        val s = _settings.value
+
+        flashJob = viewModelScope.launch {
+            var reopened = false
+            try {
+                if (!link.requestPermission(device)) throw EspException("Izin USB ditolak")
+
+                val image = withContext(Dispatchers.IO) { loadImage(choice, s) }
+                val check = FirmwareImage.inspect(image, FLASH_SIZE)
+                check.warnings.forEach { flashLog("! $it", LineKind.WARN) }
+                if (check.kind == ImageKind.UNKNOWN && s.offsetOverride == null) {
+                    throw EspException("File bukan image ESP32 yang valid")
+                }
+                val offset = s.offsetOverride ?: check.kind.offset
+                flashLog("Image: ${check.kind.label}, offset 0x${offset.toString(16)}")
+
+                _link.value = LinkState(LinkStatus.FLASHING, device, UsbSerialLink.DEFAULT_BAUD)
+                _menu.value = null
+                _screenLive.value = false
+
+                withContext(Dispatchers.IO) {
+                    // The streaming reader only stops when the port closes, so reopen in blocking mode.
+                    link.close()
+                    link.open(device)
+                    reopened = true
+                    val loader = EspLoader(
+                        io = link.blockingIo(),
+                        log = { flashLog(it) },
+                        isCancelled = { cancelFlash },
+                    )
+                    stage(FlashStage.CONNECT)
+                    val chip = loader.connect()
+                    _flash.update { it.copy(chip = chip) }
+                    stage(FlashStage.DETECT)
+                    if (s.flashBaud != UsbSerialLink.DEFAULT_BAUD) {
+                        try {
+                            loader.changeBaud(s.flashBaud)
+                        } catch (e: Exception) {
+                            flashLog("Baud ${s.flashBaud} gagal, lanjut di 115200", LineKind.WARN)
+                            link.blockingIo().setBaudRate(UsbSerialLink.DEFAULT_BAUD)
+                        }
+                    }
+                    loader.spiAttach()
+                    loader.spiSetParams(FLASH_SIZE)
+
+                    val started = System.nanoTime()
+                    loader.flashCompressed(
+                        image, offset,
+                        onStage = { stage(it) },
+                        onProgress = { done, total ->
+                            val secs = (System.nanoTime() - started) / 1e9f
+                            _flash.update {
+                                it.copy(
+                                    doneBytes = done.toLong(),
+                                    totalBytes = total.toLong(),
+                                    speedKBps = if (secs > 0) done / 1024f / secs else 0f,
+                                )
+                            }
+                        },
+                    )
+                    if (s.verify) {
+                        stage(FlashStage.VERIFY)
+                        loader.verifyMd5(image, offset)
+                    }
+                    stage(FlashStage.REBOOT)
+                    loader.hardReset()
+                }
+                flashLog("Selesai! Bruce sedang booting...", LineKind.SUCCESS)
+                _flash.update { it.copy(running = false, resultOk = true, resultMessage = "Flash berhasil") }
+            } catch (e: FlashCancelled) {
+                flashLog("Dibatalkan", LineKind.WARN)
+                _flash.update { it.copy(running = false, resultOk = false, resultMessage = "Dibatalkan") }
+            } catch (e: Exception) {
+                flashLog("ERROR: ${e.message}", LineKind.ERROR)
+                _flash.update { it.copy(running = false, resultOk = false, resultMessage = e.message ?: "Gagal") }
+            } finally {
+                if (reopened) {
+                    val ok = _flash.value.resultOk == true
+                    withContext(Dispatchers.IO) {
+                        if (!ok) {
+                            // Leave the bootloader so whatever firmware is on the chip runs again.
+                            runCatching {
+                                val io = link.blockingIo()
+                                io.setDtr(false)
+                                io.setRts(true)
+                                Thread.sleep(100)
+                                io.setRts(false)
+                            }
+                        }
+                        link.close()
+                    }
+                }
+                _link.value = LinkState()
+                if (_flash.value.resultOk == true) delay(2500)
+                refreshDevices()
+                _devices.value.firstOrNull { it.deviceId == device.deviceId }?.let { connect(it) }
+            }
+        }
+    }
+
+    private fun loadImage(choice: FirmwareChoice, s: Settings): ByteArray = when (choice) {
+        FirmwareChoice.Release -> {
+            stage(FlashStage.DOWNLOAD)
+            flashLog("Download ${s.firmwareUrl}")
+            val bytes = FirmwareDownloader.download(s.firmwareUrl, { cancelFlash }) { done, total ->
+                _flash.update { it.copy(doneBytes = done, totalBytes = if (total > 0) total else done) }
+            }
+            flashLog("Download selesai (${bytes.size / 1024} KB)")
+            bytes
+        }
+        is FirmwareChoice.LocalFile -> {
+            stage(FlashStage.DOWNLOAD)
+            val resolver = getApplication<Application>().contentResolver
+            val bytes = resolver.openInputStream(choice.uri)?.use { it.readBytes() }
+                ?: throw EspException("Tidak bisa membaca ${choice.name}")
+            flashLog("File ${choice.name} (${bytes.size / 1024} KB)")
+            bytes
+        }
+    }
+
+    private fun stage(s: FlashStage) {
+        _flash.update {
+            it.copy(stage = s, doneBytes = if (s == FlashStage.WRITE) 0 else it.doneBytes, speedKBps = 0f)
+        }
+    }
+
+    private fun flashLog(text: String, kind: LineKind = LineKind.NORMAL) {
+        val line = TermLine(flashLineId.incrementAndGet(), text, kind, System.currentTimeMillis())
+        _flashLog.update { (it + line).takeLast(400) }
+    }
+
+    // ------------------------------------------------------------------ misc
+
+    private fun system(text: String) =
+        appendTerminal(listOf(TermLine(lineId++, text, LineKind.SYSTEM, System.currentTimeMillis())))
+
+    private fun toast(msg: String) {
+        _events.tryEmit(msg)
+    }
+
+    companion object {
+        const val MAX_TERMINAL_LINES = 2000
+        const val FLASH_SIZE = 4 * 1024 * 1024
+        val FLASH_BAUDS = listOf(115200, 460800, 921600)
+    }
+}
