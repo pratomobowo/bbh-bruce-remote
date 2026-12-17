@@ -19,6 +19,7 @@ import com.bruceremote.bruce.BruceStreamParser
 import com.bruceremote.bruce.DrawOp
 import com.bruceremote.bruce.LineKind
 import com.bruceremote.bruce.ScreenRenderer
+import com.bruceremote.bruce.ScreenText
 import com.bruceremote.esp.ChipInfo
 import com.bruceremote.esp.EspException
 import com.bruceremote.esp.EspLoader
