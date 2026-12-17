@@ -41,7 +41,7 @@ class UsbSerialLink(private val context: Context) {
     private var ioManager: SerialInputOutputManager? = null
     var connectedDevice: UsbDeviceInfo? = null
         private set
-    var baudRate: Int = DEFAULT_BAUD
+    var baudRate: Int = ROM_BAUD
         private set
 
     val isOpen: Boolean get() = port?.isOpen == true
@@ -91,7 +91,7 @@ class UsbSerialLink(private val context: Context) {
         }
     }
 
-    fun open(info: UsbDeviceInfo, baud: Int = DEFAULT_BAUD) {
+    fun open(info: UsbDeviceInfo, baud: Int = ROM_BAUD) {
         close()
         val driver = driverFor(info)
         val connection = usb.openDevice(driver.device) ?: throw IOException("Tidak bisa membuka USB (izin ditolak?)")
@@ -174,7 +174,18 @@ class UsbSerialLink(private val context: Context) {
     fun isDevice(device: UsbDevice?): Boolean = device != null && device.deviceId == connectedDevice?.deviceId
 
     companion object {
-        const val DEFAULT_BAUD = 115200
+        /** ESP32 ROM bootloader sync and boot-log baud; also the initial flash baud before CHANGE_BAUDRATE. */
+        const val ROM_BAUD = 115200
+
+        /**
+         * Baud for the running firmware's serial CLI and screen mirror. The headless Bruce build raises
+         * Serial.begin() to this (see firmware/boards/esp32-headless), so the remote link must match.
+         * Stock Bruce uses 115200; keep these in step if you change one.
+         */
+        const val LINK_BAUD = 460800
+
+        @Deprecated("Use ROM_BAUD for flashing or LINK_BAUD for the remote link")
+        const val DEFAULT_BAUD = ROM_BAUD
         private const val WRITE_TIMEOUT_MS = 2000
         private const val ACTION_USB_PERMISSION = "com.bruceremote.USB_PERMISSION"
     }

@@ -59,6 +59,29 @@ Semua pin bisa diubah dari menu Bruce: Config › Set Device pins. UART0 (GPIO1/
 - Tidak ada BadUSB (ESP32 klasik tidak punya USB native).
 - Gunakan Bruce hanya pada perangkat dan jaringan milik sendiri atau yang sudah diberi izin.
 
+## Baud / link serial
+
+- **Remote (firmware jalan):** 460800. Firmware headless di-build dengan `Serial.begin(460800)` (di-patch di CI) dan app connect di baud yang sama (`UsbSerialLink.LINK_BAUD`). Ini bikin screen mirror nggak lagi lag di 115200.
+- **Flash (ROM bootloader):** selalu mulai 115200 untuk sync, lalu naik ke baud flash (default 460800). Jadi flashing nggak terpengaruh patch di atas.
+- Monitor serial biasa di 115200 akan lihat "sampah" dari firmware yang jalan — itu normal, bukan error.
+
+## Troubleshooting
+
+Apa arti tiap kondisi dan apa yang harus dilakukan:
+
+| Gejala / pesan | Artinya | Tindakan |
+|---|---|---|
+| **"Chip USB-serial nyangkut..."** saat flash | CP2102 mengulang data lama, port nggak bisa dikosongkan | Cabut ESP32, tunggu 10 detik, colok lagi, flash ulang |
+| Flash diam di **CONNECT / "Sync gagal"** | Belum masuk mode bootloader | Tahan tombol **BOOT** saat tekan Flash, lepas setelah "Sync OK" |
+| **"Firmware ini untuk chip lain..."** | File .bin bukan untuk ESP32 klasik | Pakai file ESP32 yang benar; override hanya kalau yakin (toggle *Izinkan chip beda*) |
+| Banner **"ESP32 tidak membalas"** di Remote | Firmware crash/bootloop, kabel longgar, atau baud nggak cocok | Cabut-colok → Connect ulang; kalau berulang cek daya/antena/kabel |
+| Serangan WiFi (mis. **Funny SSID**) "jalan" tapi SSID nggak muncul di HP | Biasanya antena: **WROOM-32U wajib antena u.FL** | Pasang antena; scan pakai WiFi Analyzer, Lokasi HP nyala, jarak ~1 m |
+| Tool serangan tiba-tiba berhenti sendiri | Firmware Bruce keluar dari tool begitu menerima perintah **selain** `nav`/`option` | Jangan kirim perintah lain / jangan toggle mirror saat tool jalan |
+| Display mirror lag/kepotong | Bandwidth serial | Pastikan pakai firmware baud 460800 (rilis terbaru); atau matikan mirror |
+| Flash berhenti karena HP sleep | Bus USB mati saat layar mati | App sudah menahan layar tetap nyala saat flash; jangan pindah/tutup app |
+
+**Catatan proses:** saat **Flash** berjalan, link remote (poll menu, mirror, kirim perintah) otomatis dihentikan supaya nggak tabrakan di port yang sama. Jangan tutup aplikasi atau cabut kabel selama proses flash.
+
 ## Lisensi pihak ketiga
 
 - [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT), di-vendor di `android/usbserial/`

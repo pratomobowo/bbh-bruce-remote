@@ -34,10 +34,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -60,6 +62,13 @@ import com.bruceremote.ui.theme.CyberType
 
 @Composable
 fun FlashScreen(vm: BruceViewModel, wide: Boolean) {
+    val flashing by vm.flash.collectAsStateWithLifecycle()
+    val view = LocalView.current
+    // Keep the screen awake during a flash so the OS does not sleep the USB bus mid-write.
+    DisposableEffect(flashing.running) {
+        view.keepScreenOn = flashing.running
+        onDispose { view.keepScreenOn = false }
+    }
     if (wide) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(
@@ -201,6 +210,10 @@ private fun OptionsPanel(vm: BruceViewModel) {
             "Verifikasi MD5", "Cocokkan isi flash dengan file setelah ditulis",
             s.verify, { v -> vm.updateSettings { it.copy(verify = v) } }, Cyber.Violet,
         )
+        SettingRow(
+            "Izinkan chip beda", "Tetap flash walau firmware bukan untuk ESP32 klasik (jarang perlu)",
+            s.allowChipMismatch, { v -> vm.updateSettings { it.copy(allowChipMismatch = v) } }, Cyber.Red,
+        )
     }
 }
 
@@ -256,6 +269,13 @@ private fun ProgressPanel(vm: BruceViewModel) {
             Text(
                 (if (f.resultOk == true) "✓ " else "✕ ") + it,
                 style = CyberType.BodyBold, color = accent,
+            )
+        }
+        if (f.running) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "⚠ Jangan cabut kabel atau tutup aplikasi sampai selesai.",
+                style = CyberType.Small, color = Cyber.Amber,
             )
         }
         Spacer(Modifier.height(14.dp))

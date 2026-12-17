@@ -7,7 +7,7 @@ enum class ImageKind(val label: String, val offset: Int) {
     UNKNOWN("Tidak dikenal", 0x0),
 }
 
-data class ImageCheck(val kind: ImageKind, val warnings: List<String>)
+data class ImageCheck(val kind: ImageKind, val warnings: List<String>, val chipMismatch: Boolean = false)
 
 object FirmwareImage {
     private const val ESP_IMAGE_MAGIC = 0xE9
@@ -15,6 +15,7 @@ object FirmwareImage {
 
     fun inspect(bytes: ByteArray, flashSize: Int): ImageCheck {
         val warnings = mutableListOf<String>()
+        var chipMismatch = false
         val kind = when {
             bytes.size > 0x1000 && u8(bytes, 0x1000) == ESP_IMAGE_MAGIC && u8(bytes, 0) == 0xFF -> ImageKind.MERGED
             bytes.isNotEmpty() && u8(bytes, 0) == ESP_IMAGE_MAGIC && bytes.size <= 0x8000 -> ImageKind.BOOTLOADER
@@ -27,13 +28,14 @@ object FirmwareImage {
         if (kind != ImageKind.UNKNOWN && bytes.size > headerAt + 14) {
             val chipId = u8(bytes, headerAt + 12) or (u8(bytes, headerAt + 13) shl 8)
             if (chipId != ESP32_CHIP_ID) {
+                chipMismatch = true
                 warnings += "Firmware ini dibuat untuk chip lain (chip id $chipId), bukan ESP32 klasik."
             }
         }
         if (bytes.size + kind.offset > flashSize) {
             warnings += "Ukuran file (${bytes.size / 1024} KB) melebihi flash ${flashSize / (1024 * 1024)} MB."
         }
-        return ImageCheck(kind, warnings)
+        return ImageCheck(kind, warnings, chipMismatch)
     }
 
     private fun u8(b: ByteArray, i: Int) = b[i].toInt() and 0xFF

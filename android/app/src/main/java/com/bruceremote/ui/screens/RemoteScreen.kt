@@ -82,24 +82,51 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
         return
     }
 
-    if (wide) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(Modifier.weight(1.15f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                MirrorPanel(vm, Modifier.fillMaxWidth())
-                ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 210.dp)
+    val unresponsive by vm.unresponsive.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        if (unresponsive) {
+            UnresponsiveBanner()
+            Spacer(Modifier.height(10.dp))
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (wide) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1.15f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        MirrorPanel(vm, Modifier.fillMaxWidth())
+                        ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 210.dp)
+                    }
+                    MenuPanel(vm, Modifier.weight(1f).fillMaxSize())
+                }
+            } else {
+                var showMirror by rememberSaveable { mutableStateOf(true) }
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (showMirror) MirrorPanel(vm, Modifier.fillMaxWidth(), onCollapse = { showMirror = false })
+                    MenuPanel(
+                        vm, Modifier.weight(1f).fillMaxWidth(),
+                        onExpandMirror = if (showMirror) null else ({ showMirror = true }),
+                    )
+                    ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 168.dp)
+                }
             }
-            MenuPanel(vm, Modifier.weight(1f).fillMaxSize())
         }
-    } else {
-        var showMirror by rememberSaveable { mutableStateOf(true) }
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (showMirror) MirrorPanel(vm, Modifier.fillMaxWidth(), onCollapse = { showMirror = false })
-            MenuPanel(
-                vm, Modifier.weight(1f).fillMaxWidth(),
-                onExpandMirror = if (showMirror) null else ({ showMirror = true }),
-            )
-            ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 168.dp)
-        }
+    }
+}
+
+@Composable
+private fun UnresponsiveBanner() {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(8.dp))
+            .background(Cyber.Amber.copy(alpha = 0.10f))
+            .border(1.dp, Cyber.Amber.copy(alpha = 0.7f), rememberChamfer(8.dp))
+            .padding(12.dp),
+    ) {
+        Text(
+            "ESP32 tidak membalas. Mungkin crash/bootloop atau kabel longgar. " +
+                "Cabut-colok lalu Connect ulang; kalau sering, cek daya/antena.",
+            style = CyberType.Small, color = Cyber.Amber,
+        )
     }
 }
 

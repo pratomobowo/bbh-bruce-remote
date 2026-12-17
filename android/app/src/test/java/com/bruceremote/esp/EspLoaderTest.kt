@@ -133,7 +133,10 @@ class EspLoaderTest {
         val app = ByteArray(0x20000).also { it[0] = 0xE9.toByte() }
         assertEquals(ImageKind.APP, FirmwareImage.inspect(app, 4 shl 20).kind)
         val s3app = ByteArray(0x20000).also { it[0] = 0xE9.toByte(); it[12] = 9 }
-        assertTrue(FirmwareImage.inspect(s3app, 4 shl 20).warnings.any { it.contains("chip lain") })
+        val s3check = FirmwareImage.inspect(s3app, 4 shl 20)
+        assertTrue(s3check.warnings.any { it.contains("chip lain") })
+        assertTrue(s3check.chipMismatch)
+        assertTrue(!FirmwareImage.inspect(merged, 4 shl 20).chipMismatch)
         val junk = ByteArray(100)
         assertEquals(ImageKind.UNKNOWN, FirmwareImage.inspect(junk, 4 shl 20).kind)
         val tooBig = mergedImage(5 shl 20)

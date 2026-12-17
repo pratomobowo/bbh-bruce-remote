@@ -51,7 +51,7 @@ enum class LinkStatus { OFFLINE, CONNECTING, ONLINE, FLASHING }
 data class LinkState(
     val status: LinkStatus = LinkStatus.OFFLINE,
     val device: UsbDeviceInfo? = null,
-    val baud: Int = UsbSerialLink.DEFAULT_BAUD,
+    val baud: Int = UsbSerialLink.LINK_BAUD,
 )
 
 data class TermLine(val id: Long, val text: String, val kind: LineKind, val time: Long)
@@ -80,6 +80,7 @@ data class Settings(
     val hideNoise: Boolean = true,
     val flashBaud: Int = 460800,
     val verify: Boolean = true,
+    val allowChipMismatch: Boolean = false,
     val firmwareUrl: String = DEFAULT_FIRMWARE_URL,
     val offsetOverride: Int? = null,
 ) {
@@ -109,6 +110,9 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     val screenVersion: StateFlow<Int> = _screenVersion.asStateFlow()
     private val _screenLive = MutableStateFlow(false)
     val screenLive: StateFlow<Boolean> = _screenLive.asStateFlow()
+    // True when we are connected and polling but Bruce has gone quiet (crash / bootloop / wrong baud).
+    private val _unresponsive = MutableStateFlow(false)
+    val unresponsive: StateFlow<Boolean> = _unresponsive.asStateFlow()
 
     private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
     val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
@@ -209,7 +213,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                     toast("Izin USB ditolak")
                     return@launch
                 }
-                withContext(Dispatchers.IO) { link.open(device) }
+                withContext(Dispatchers.IO) { link.open(device, UsbSerialLink.LINK_BAUD) }
                 startStreaming()
                 _link.value = LinkState(LinkStatus.ONLINE, device, link.baudRate)
                 system("Terhubung ke ${device.name} (${device.chip}) @ ${link.baudRate}")
@@ -238,6 +242,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                 lastRxAt = System.currentTimeMillis()
                 synchronized(parser) { parser.feed(bytes) }
                 _rxPulse.value = lastRxAt
+                if (_unresponsive.value) _unresponsive.value = false
             },
             onError = { e ->
                 viewModelScope.launch {
@@ -301,11 +306,16 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         while (viewModelScope.isActive) {
             delay(1500)
             val s = _settings.value
-            if (_link.value.status == LinkStatus.ONLINE && s.autoRefresh && remoteVisible &&
+            val online = _link.value.status == LinkStatus.ONLINE
+            if (online && s.autoRefresh && remoteVisible &&
                 System.currentTimeMillis() - lastTxAt > 1200
             ) {
                 write("optionsJSON")
             }
+            // We have sent commands but heard nothing back for a while: surface it instead of
+            // showing a stale screen. Reset happens as soon as any byte arrives (startStreaming).
+            _unresponsive.value = online && remoteVisible &&
+                lastTxAt > 0 && System.currentTimeMillis() - lastRxAt > NO_REPLY_MS
         }
     }
 
@@ -321,6 +331,9 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         lastTxAt = System.currentTimeMillis()
         _txPulse.value = lastTxAt
         viewModelScope.launch(serialWriter) {
+            // Re-check on the writer thread: a flash may have started and reopened the port in
+            // bootloader mode between the call above and this block. Never inject CLI bytes then.
+            if (_link.value.status != LinkStatus.ONLINE || !link.isOpen) return@launch
             try {
                 link.write((cmd + "\n").toByteArray())
             } catch (e: Exception) {
@@ -390,6 +403,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("hideNoise", s.hideNoise)
             .putInt("flashBaud", s.flashBaud)
             .putBoolean("verify", s.verify)
+            .putBoolean("allowChipMismatch", s.allowChipMismatch)
             .putString("firmwareUrl", s.firmwareUrl)
             .putInt("offsetOverride", s.offsetOverride ?: -1)
             .apply()
@@ -403,6 +417,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             hideNoise = prefs.getBoolean("hideNoise", d.hideNoise),
             flashBaud = prefs.getInt("flashBaud", d.flashBaud),
             verify = prefs.getBoolean("verify", d.verify),
+            allowChipMismatch = prefs.getBoolean("allowChipMismatch", d.allowChipMismatch),
             firmwareUrl = prefs.getString("firmwareUrl", null)?.takeIf { it.isNotBlank() } ?: d.firmwareUrl,
             offsetOverride = prefs.getInt("offsetOverride", -1).takeIf { it >= 0 },
         )
@@ -457,17 +472,23 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                 if (check.kind == ImageKind.UNKNOWN && s.offsetOverride == null) {
                     throw EspException("File bukan image ESP32 yang valid")
                 }
+                if (check.chipMismatch && !s.allowChipMismatch) {
+                    throw EspException(
+                        "Firmware ini untuk chip lain, bukan ESP32 klasik. Flash dibatalkan. " +
+                            "Kalau yakin, aktifkan \"Izinkan chip beda\" di Flash."
+                    )
+                }
                 val offset = s.offsetOverride ?: check.kind.offset
                 flashLog("Image: ${check.kind.label}, offset 0x${offset.toString(16)}")
 
-                _link.value = LinkState(LinkStatus.FLASHING, device, UsbSerialLink.DEFAULT_BAUD)
+                _link.value = LinkState(LinkStatus.FLASHING, device, UsbSerialLink.ROM_BAUD)
                 _menu.value = null
                 _screenLive.value = false
 
                 withContext(Dispatchers.IO) {
                     // The streaming reader only stops when the port closes, so reopen in blocking mode.
                     link.close()
-                    link.open(device)
+                    link.open(device, UsbSerialLink.ROM_BAUD)
                     reopened = true
                     val loader = EspLoader(
                         io = link.blockingIo(),
@@ -478,14 +499,14 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                     val chip = loader.connect()
                     _flash.update { it.copy(chip = chip) }
                     stage(FlashStage.DETECT)
-                    if (s.flashBaud != UsbSerialLink.DEFAULT_BAUD) {
+                    if (s.flashBaud != UsbSerialLink.ROM_BAUD) {
                         try {
                             loader.changeBaud(s.flashBaud)
                         } catch (e: StuckBridgeException) {
                             throw e
                         } catch (e: Exception) {
-                            flashLog("Baud ${s.flashBaud} gagal, lanjut di 115200", LineKind.WARN)
-                            link.blockingIo().setBaudRate(UsbSerialLink.DEFAULT_BAUD)
+                            flashLog("Baud ${s.flashBaud} gagal, lanjut di ${UsbSerialLink.ROM_BAUD}", LineKind.WARN)
+                            link.blockingIo().setBaudRate(UsbSerialLink.ROM_BAUD)
                         }
                     }
                     loader.spiAttach()
@@ -588,6 +609,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_TERMINAL_LINES = 2000
+        const val NO_REPLY_MS = 5000
         const val FLASH_SIZE = 4 * 1024 * 1024
         val FLASH_BAUDS = listOf(115200, 460800, 921600)
     }
