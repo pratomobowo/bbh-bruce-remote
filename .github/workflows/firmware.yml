@@ -3,7 +3,7 @@ name: Firmware (Bruce ESP32 headless)
 on:
   push:
     branches: [main]
-    paths: [firmware/**, .github/workflows/firmware.yml]
+    paths: [firmware/**, .github/workflows/firmware.yml, VERSION]
     tags: ["v*"]
   pull_request:
     paths: [firmware/**, .github/workflows/firmware.yml]
@@ -99,8 +99,25 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+      # Tags created by the Android workflow's token do not start other workflows, so the
+      # firmware cannot rely on a tag push. On main it publishes to the release for VERSION,
+      # the same one the APK goes to.
+      - name: Release version
+        id: ver
+        if: github.event_name == 'push'
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "tag=v$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Bruce Remote ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
           files: out/*
