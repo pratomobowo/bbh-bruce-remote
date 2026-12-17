@@ -1,5 +1,7 @@
 package com.bruceremote.esp
 
+import com.bruceremote.serial.SerialIo
+import com.bruceremote.serial.StuckBridgeException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -100,6 +102,18 @@ class EspLoaderTest {
             loader.flashCompressed(image, 0) { done, _ -> if (done > 0) cancel = true }
             fail("expected cancel")
         } catch (_: FlashCancelled) {
+        }
+    }
+
+    @Test
+    fun stuckBridgeStopsConnectInsteadOfHanging() {
+        val rom = object : SerialIo by FakeEspRom() {
+            override fun purgeInput(): Unit = throw StuckBridgeException()
+        }
+        try {
+            EspLoader(rom, sleeper = noSleep).connect()
+            fail("expected stuck bridge")
+        } catch (_: StuckBridgeException) {
         }
     }
 

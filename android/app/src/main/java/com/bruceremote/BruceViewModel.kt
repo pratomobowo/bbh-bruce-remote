@@ -27,6 +27,7 @@ import com.bruceremote.esp.FirmwareImage
 import com.bruceremote.esp.FlashCancelled
 import com.bruceremote.esp.FlashStage
 import com.bruceremote.esp.ImageKind
+import com.bruceremote.serial.StuckBridgeException
 import com.bruceremote.serial.UsbDeviceInfo
 import com.bruceremote.serial.UsbSerialLink
 import kotlinx.coroutines.Dispatchers
@@ -480,6 +481,8 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                     if (s.flashBaud != UsbSerialLink.DEFAULT_BAUD) {
                         try {
                             loader.changeBaud(s.flashBaud)
+                        } catch (e: StuckBridgeException) {
+                            throw e
                         } catch (e: Exception) {
                             flashLog("Baud ${s.flashBaud} gagal, lanjut di 115200", LineKind.WARN)
                             link.blockingIo().setBaudRate(UsbSerialLink.DEFAULT_BAUD)

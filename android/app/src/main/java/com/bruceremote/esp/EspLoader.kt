@@ -88,7 +88,10 @@ class EspLoader(
     }
 
     private fun drainResponses(timeoutMs: Int) {
-        while (readFrame(timeoutMs) != null) { /* discard */ }
+        repeat(MAX_EXTRA_RESPONSES) {
+            checkCancel()
+            readFrame(timeoutMs) ?: return
+        }
     }
 
     private fun detectChip(): ChipInfo {
@@ -263,6 +266,7 @@ class EspLoader(
         const val ROM_FLASH_WRITE_SIZE = 0x400
 
         const val DEFAULT_TIMEOUT_MS = 3000
+        const val MAX_EXTRA_RESPONSES = 32
         const val BLOCK_TIMEOUT_MS = 10_000
         const val ERASE_TIMEOUT_PER_MB_MS = 30_000
         const val MD5_TIMEOUT_PER_MB_MS = 8_000

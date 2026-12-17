@@ -166,7 +166,7 @@ class UsbSerialLink(private val context: Context) {
 
             override fun purgeInput() {
                 runCatching { p.purgeHwBuffers(false, true) }
-                while (p.read(scratch, 20) > 0) { /* drain */ }
+                InputDrain.drain(baudRate) { p.read(scratch, 20) }
             }
         }
     }

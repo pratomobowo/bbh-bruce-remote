@@ -11,6 +11,6 @@ interface SerialIo {
     fun setDtr(on: Boolean)
     fun setRts(on: Boolean)
 
-    /** Drops whatever is waiting in the receive path. */
+    /** Drops whatever is waiting in the receive path. Throws [StuckBridgeException] if it can never empty. */
     fun purgeInput()
 }
