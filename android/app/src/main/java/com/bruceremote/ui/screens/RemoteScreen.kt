@@ -247,11 +247,11 @@ private fun NativeScreen(vm: BruceViewModel, live: Boolean) {
             val scroll = rememberScrollState()
             LaunchedEffect(version) { scroll.animateScrollTo(scroll.maxValue) }
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-                rows.forEach { row ->
+                rows.forEach { ln ->
                     Text(
-                        row.text,
+                        ln.text,
                         style = CyberType.Small.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                        color = screenColor(row.color),
+                        color = screenColor(ln.color),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -385,11 +385,11 @@ private fun RunningFeatureState(vm: BruceViewModel) {
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .verticalScroll(scroll),
             ) {
-                rows.forEach { row ->
+                rows.forEach { ln ->
                     Text(
-                        row.text,
+                        ln.text,
                         style = CyberType.Small.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                        color = screenColor(row.color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = screenColor(ln.color), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

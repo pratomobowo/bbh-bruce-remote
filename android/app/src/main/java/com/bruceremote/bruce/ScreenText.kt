@@ -13,7 +13,7 @@ package com.bruceremote.bruce
  */
 class ScreenText {
     /** One laid-out row of the screen. [y] is the device pixel row; [text] is left-to-right. */
-    data class Row(val y: Int, val text: String, val color: Int)
+    data class TextRow(val y: Int, val text: String, val color: Int)
 
     // Keyed by the device text row (y / cell height) so successive prints on the same baseline
     // merge instead of stacking. Each row keeps its fragments ordered by x.
@@ -64,7 +64,7 @@ class ScreenText {
     fun consumeChanged(): Boolean = changed.also { changed = false }
 
     /** The current screen as ordered rows, blanks collapsed. */
-    fun snapshot(): List<Row> = rows.entries
+    fun snapshot(): List<TextRow> = rows.entries
         .map { (key, frags) ->
             val text = buildString {
                 var cursor = 0
@@ -75,7 +75,7 @@ class ScreenText {
                     cursor = col + f.text.length
                 }
             }.trim()
-            Row(key * cellH, text, frags.firstOrNull()?.color ?: 0)
+            TextRow(key * cellH, text, frags.firstOrNull()?.color ?: 0)
         }
         .filter { it.text.isNotBlank() }
 
