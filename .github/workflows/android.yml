@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
     paths: [android/**, .github/workflows/android.yml]
-    tags: ["v*"]
   pull_request:
     paths: [android/**, .github/workflows/android.yml]
   workflow_dispatch:
@@ -63,8 +62,18 @@ jobs:
           path: out/BruceRemote.apk
           if-no-files-found: error
 
+      - name: Release version
+        id: ver
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "tag=v$(tr -d '[:space:]' < ../VERSION)" >> "$GITHUB_OUTPUT"
+
+      # Publishes to the release for VERSION; the tag is created by the action on this commit.
       - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Bruce Remote ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
           files: out/BruceRemote.apk
