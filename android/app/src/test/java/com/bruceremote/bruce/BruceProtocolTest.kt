@@ -94,6 +94,33 @@ class BruceProtocolTest {
     }
 
     @Test
+    fun menuVisibleIsNullForOldFirmwareAndDrivesInFeature() {
+        val old = BruceMenu.parse(
+            "{\"width\":240,\"height\":135,\"menu\":\"sub_menu\",\"menu_title\":\"WiFi\",\"options\":[],\"active\":0}"
+        )!!
+        assertNull(old.menuVisible)
+        assertTrue(old.inFeature) // no options -> assume a feature is running
+    }
+
+    @Test
+    fun menuVisibleFalseMeansFeatureEvenWithStaleOptions() {
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"sub_menu\",\"menu_title\":\"WiFi\"," +
+            "\"options\":[{\"n\":0,\"label\":\"Scan\"}],\"active\":0,\"menu_visible\":false}"
+        val menu = BruceMenu.parse(line)!!
+        assertEquals(false, menu.menuVisible)
+        assertTrue(menu.inFeature)
+    }
+
+    @Test
+    fun menuVisibleTrueShowsMenu() {
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"main_menu\",\"menu_title\":\"Main Menu\"," +
+            "\"options\":[{\"n\":0,\"label\":\"WiFi\"}],\"active\":0,\"menu_visible\":true}"
+        val menu = BruceMenu.parse(line)!!
+        assertEquals(true, menu.menuVisible)
+        assertFalse(menu.inFeature)
+    }
+
+    @Test
     fun parsesMenuJsonWithUnescapedQuote() {
         val json = "{\"width\":320, \"height\":240,\"menu\":\"sub_menu\",\"menu_title\":\"Files\", " +
             "\"options\":[{\"n\":0,\"label\":\"my \"cool\" file\"},{\"n\":1,\"label\":\"Back\"}], \"active\":0}"

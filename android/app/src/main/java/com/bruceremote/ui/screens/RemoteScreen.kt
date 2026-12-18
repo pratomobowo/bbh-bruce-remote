@@ -374,7 +374,7 @@ private fun MenuPanel(vm: BruceViewModel, modifier: Modifier, onExpandMirror: ((
                 Spacer(Modifier.height(10.dp))
                 NeonProgress(0f, indeterminate = true, color = Cyber.Magenta)
             }
-        } else if (m.options.isEmpty()) {
+        } else if (m.inFeature) {
             RunningFeatureState(vm)
         } else {
             MenuList(m, onChoose = vm::choose)

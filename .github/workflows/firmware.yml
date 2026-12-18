@@ -44,6 +44,13 @@ jobs:
       - name: Add headless board
         run: cp -r firmware/boards/esp32-headless bruce/boards/
 
+      # Additive patches that make Bruce report more state to the remote app (menu_visible, ...).
+      # The script asserts every anchor, so it fails the build if upstream Bruce moved a line
+      # instead of silently shipping wrong firmware.
+      - name: Apply remote-state patches
+        working-directory: bruce
+        run: python ../firmware/patches/apply.py
+
       # The headless device is driven entirely over serial (CLI + screen mirror), so the link
       # bandwidth matters. Raise the firmware's Serial baud to match LINK_BAUD in the Android app
       # (UsbSerialLink.LINK_BAUD). Fail loudly if the upstream call sites move, otherwise the app
