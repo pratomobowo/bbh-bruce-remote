@@ -121,6 +121,62 @@ class BruceProtocolTest {
     }
 
     @Test
+    fun keyboardIsNullWhenAbsent() {
+        val menu = BruceMenu.parse(
+            "{\"width\":240,\"height\":135,\"menu\":\"main_menu\",\"menu_title\":\"Main\"," +
+                "\"options\":[{\"n\":0,\"label\":\"WiFi\"}],\"active\":0,\"menu_visible\":true}"
+        )!!
+        assertNull(menu.keyboard)
+    }
+
+    @Test
+    fun parsesOpenPasswordKeyboard() {
+        // Firmware appends the keyboard object after menu_visible while a text entry is on screen.
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"sub_menu\",\"menu_title\":\"WiFi\"," +
+            "\"options\":[{\"n\":0,\"label\":\"Scan\"}],\"active\":0,\"menu_visible\":true," +
+            "\"keyboard\":{\"active\":true,\"mask\":true,\"max\":63,\"title\":\"Network Password:\"}}"
+        val kb = BruceMenu.parse(line)!!.keyboard
+        assertNotNull(kb)
+        assertTrue(kb!!.mask)
+        assertEquals(63, kb.max)
+        assertEquals("Network Password:", kb.title)
+    }
+
+    @Test
+    fun parsesOpenPlainKeyboard() {
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"sub_menu\",\"menu_title\":\"WiFi\"," +
+            "\"options\":[],\"active\":0,\"menu_visible\":false," +
+            "\"keyboard\":{\"active\":true,\"mask\":false,\"max\":32,\"title\":\"SSID:\"}}"
+        val kb = BruceMenu.parse(line)!!.keyboard
+        assertNotNull(kb)
+        assertFalse(kb!!.mask)
+        assertEquals(32, kb.max)
+        assertEquals("SSID:", kb.title)
+    }
+
+    @Test
+    fun keyboardSurvivesUnescapedQuoteFallback() {
+        // An unescaped quote in a label forces the loose path; the keyboard must still be read.
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"sub_menu\",\"menu_title\":\"Files\"," +
+            "\"options\":[{\"n\":0,\"label\":\"a \"b\" c\"}],\"active\":0,\"menu_visible\":true," +
+            "\"keyboard\":{\"active\":true,\"mask\":true,\"max\":20,\"title\":\"Password:\"}}"
+        val menu = BruceMenu.parse(line)!!
+        val kb = menu.keyboard
+        assertNotNull(kb)
+        assertTrue(kb!!.mask)
+        assertEquals(20, kb.max)
+        assertEquals("Password:", kb.title)
+    }
+
+    @Test
+    fun inactiveKeyboardObjectIsNull() {
+        val line = "{\"width\":240,\"height\":135,\"menu\":\"main_menu\",\"menu_title\":\"Main\"," +
+            "\"options\":[{\"n\":0,\"label\":\"WiFi\"}],\"active\":0,\"menu_visible\":true," +
+            "\"keyboard\":{\"active\":false,\"mask\":false,\"max\":0,\"title\":\"\"}}"
+        assertNull(BruceMenu.parse(line)!!.keyboard)
+    }
+
+    @Test
     fun parsesMenuJsonWithUnescapedQuote() {
         val json = "{\"width\":320, \"height\":240,\"menu\":\"sub_menu\",\"menu_title\":\"Files\", " +
             "\"options\":[{\"n\":0,\"label\":\"my \"cool\" file\"},{\"n\":1,\"label\":\"Back\"}], \"active\":0}"

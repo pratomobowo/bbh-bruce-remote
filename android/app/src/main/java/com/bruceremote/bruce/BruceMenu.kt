@@ -12,7 +12,17 @@ data class BruceMenu(
     // Bruce >=1.3.0-remote reports whether a menu is actually on screen. Null when the firmware
     // predates it (then the app falls back to "a feature is running when there are no options").
     val menuVisible: Boolean? = null,
+    // Present only while Bruce's on-screen text keyboard is open (so the app can offer the phone
+    // keyboard instead). Null on older firmware, which never sends the object.
+    val keyboard: Keyboard? = null,
 ) {
+    /** A text-entry prompt Bruce is waiting on (WiFi password, SSID, filename...). */
+    data class Keyboard(
+        val title: String,
+        val mask: Boolean,
+        val max: Int,
+    )
+
     /** True when Bruce is inside a running feature rather than showing a selectable menu. */
     val inFeature: Boolean get() = menuVisible?.not() ?: options.isEmpty()
 
@@ -52,6 +62,12 @@ data class BruceMenu(
                 options = opts,
                 active = o.optInt("active"),
                 menuVisible = if (o.has("menu_visible")) o.optBoolean("menu_visible") else null,
+                keyboard = if (o.has("keyboard")) {
+                    val k = o.getJSONObject("keyboard")
+                    if (k.optBoolean("active")) {
+                        Keyboard(title = k.optString("title"), mask = k.optBoolean("mask"), max = k.optInt("max"))
+                    } else null
+                } else null,
             )
         }
 
@@ -68,6 +84,22 @@ data class BruceMenu(
                 options = opts,
                 active = NUM_RE("active").find(json)?.groupValues?.get(1)?.toInt() ?: 0,
                 menuVisible = Regex(""""menu_visible"\s*:\s*(true|false)""").find(json)?.groupValues?.get(1)?.toBooleanStrictOrNull(),
+                keyboard = parseKeyboardLoose(json),
+            )
+        }
+
+        // The keyboard object is simple ("title" holds no "}"), so matching its braces is enough.
+        private val KB_RE = Regex(""""keyboard"\s*:\s*\{([^}]*)\}""")
+
+        private fun parseKeyboardLoose(json: String): Keyboard? {
+            val inner = KB_RE.find(json)?.groupValues?.get(1) ?: return null
+            val active = Regex(""""active"\s*:\s*(true|false)""").find(inner)?.groupValues?.get(1)
+            if (active != "true") return null
+            return Keyboard(
+                title = Regex(""""title"\s*:\s*"(.*)"\s*$""").find(inner.trim())?.groupValues?.get(1)
+                    ?: Regex(""""title"\s*:\s*"(.*?)"""").find(inner)?.groupValues?.get(1) ?: "",
+                mask = Regex(""""mask"\s*:\s*(true|false)""").find(inner)?.groupValues?.get(1)?.toBoolean() ?: false,
+                max = Regex(""""max"\s*:\s*(-?\d+)""").find(inner)?.groupValues?.get(1)?.toInt() ?: 0,
             )
         }
     }

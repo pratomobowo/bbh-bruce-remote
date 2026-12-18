@@ -56,3 +56,108 @@ edit("src/core/utils.cpp",
      'response += "], \\"active\\":" + String(sel) + ",\\"menu_visible\\":" + (menuActive ? "true" : "false") + "}";')
 
 print("[patch] all patches applied")
+
+# --- Patch 2: phone keyboard for text entry ------------------------------------
+# Bruce's on-screen keyboard is the only way to enter text (WiFi passwords, SSIDs...),
+# which on a headless board means nudging a cursor key-by-key. This lets the remote app
+# send the whole string at once and submit it, and tells the app when a keyboard is open.
+#
+# keyboard() returns the typed string, or "\x1B" (ESC) when cancelled; callers rely on that.
+# The injection sets current_text and breaks out of the input loop, so it returns through the
+# normal path and every caller keeps working. Serial writes the string then raises serialKbReady;
+# the keyboard task clears the flag before reading, so the string is stable when read.
+
+edit("include/globals.h",
+     "extern volatile int forceMenuOption;\n",
+     "extern volatile int forceMenuOption;\n"
+     "// Phone-keyboard bridge: the remote app fills these to drive Bruce's on-screen keyboard.\n"
+     "extern volatile bool keyboardActive;   // a text keyboard is currently on screen\n"
+     "extern String keyboardTitle;           // its prompt (e.g. \"Network Password:\")\n"
+     "extern volatile int keyboardMaxSize;   // max characters it accepts\n"
+     "extern volatile bool keyboardMask;     // true for password fields\n"
+     "extern String serialKbText;            // text injected from the app\n"
+     "extern volatile bool serialKbReady;    // set last; consumed by the keyboard loop\n"
+     "extern volatile bool serialKbCancel;   // inject means cancel (return ESC)\n")
+
+edit("src/main.cpp",
+     "volatile int forceMenuOption = -1;\n",
+     "volatile int forceMenuOption = -1;\n"
+     "volatile bool keyboardActive = false;\n"
+     "String keyboardTitle = \"\";\n"
+     "volatile int keyboardMaxSize = 0;\n"
+     "volatile bool keyboardMask = false;\n"
+     "String serialKbText = \"\";\n"
+     "volatile bool serialKbReady = false;\n"
+     "volatile bool serialKbCancel = false;\n")
+
+# Announce the keyboard when it opens (and clear any stale injection).
+edit("src/core/mykeyboard.cpp",
+     "    resetTftDisplay();\n    touchPoint.Clear();\n\n    /* SUPPORT VARIABLES */\n",
+     "    resetTftDisplay();\n    touchPoint.Clear();\n\n"
+     "    keyboardActive = true;\n"
+     "    keyboardTitle = textbox_title;\n"
+     "    keyboardMaxSize = max_size;\n"
+     "    keyboardMask = mask_input;\n"
+     "    serialKbReady = false;\n\n"
+     "    /* SUPPORT VARIABLES */\n")
+
+# Consume an injected string at the top of the input loop and finish like a normal OK/Cancel.
+edit("src/core/mykeyboard.cpp",
+     "    while (1) {\n        if (redraw) {\n",
+     "    while (1) {\n"
+     "        if (serialKbReady) {\n"
+     "            serialKbReady = false;\n"
+     "            if (serialKbCancel) {\n"
+     "                current_text = \"\\x1B\"; // ASCII ESC: caller treats as cancelled\n"
+     "            } else {\n"
+     "                current_text = serialKbText;\n"
+     "                if ((int)current_text.length() > max_size)\n"
+     "                    current_text = current_text.substring(0, max_size);\n"
+     "            }\n"
+     "            break;\n"
+     "        }\n"
+     "        if (redraw) {\n")
+
+edit("src/core/mykeyboard.cpp",
+     "    // Resets screen when finished writing\n    tft.fillScreen(bruceConfig.bgColor);\n",
+     "    keyboardActive = false;\n\n"
+     "    // Resets screen when finished writing\n    tft.fillScreen(bruceConfig.bgColor);\n")
+
+# Intercept "kb send <text>" / "kb cancel" before the CLI parses it, so it neither runs through
+# the command parser nor triggers backToMenu() (which would close the keyboard we are feeding).
+edit("src/core/serialcmds.cpp",
+     '    String cmd_str = serialDevice->readStringUntil(\'\\n\');\n'
+     '    Serial.println("COMMAND: " + cmd_str);\n'
+     '    serialCli.parse(cmd_str);\n',
+     '    String cmd_str = serialDevice->readStringUntil(\'\\n\');\n'
+     '    Serial.println("COMMAND: " + cmd_str);\n'
+     '    {\n'
+     '        String _kb = cmd_str;\n'
+     '        while (_kb.endsWith("\\r") || _kb.endsWith("\\n")) _kb.remove(_kb.length() - 1);\n'
+     '        if (_kb == "kb cancel") {\n'
+     '            serialKbText = ""; serialKbCancel = true; serialKbReady = true;\n'
+     '            serialDevice->print("# ");\n'
+     '            return;\n'
+     '        } else if (_kb.startsWith("kb send ")) {\n'
+     '            serialKbText = _kb.substring(8); serialKbCancel = false; serialKbReady = true;\n'
+     '            serialDevice->print("# ");\n'
+     '            return;\n'
+     '        } else if (_kb == "kb send") {\n'
+     '            serialKbText = ""; serialKbCancel = false; serialKbReady = true;\n'
+     '            serialDevice->print("# ");\n'
+     '            return;\n'
+     '        }\n'
+     '    }\n'
+     '    serialCli.parse(cmd_str);\n')
+
+# Add the keyboard state to optionsJSON (anchors on Patch 1's menu_visible output).
+edit("src/core/utils.cpp",
+     'response += "], \\"active\\":" + String(sel) + ",\\"menu_visible\\":" + (menuActive ? "true" : "false") + "}";',
+     'response += "], \\"active\\":" + String(sel) + ",\\"menu_visible\\":" + (menuActive ? "true" : "false");\n'
+     '    if (keyboardActive) {\n'
+     '        response += ",\\"keyboard\\":{\\"active\\":true,\\"mask\\":" + String(keyboardMask ? "true" : "false") +\n'
+     '                    ",\\"max\\":" + String(keyboardMaxSize) + ",\\"title\\":\\"" + keyboardTitle + "\\"}";\n'
+     '    }\n'
+     '    response += "}";')
+
+print("[patch] keyboard patches applied")

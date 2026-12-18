@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +37,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -48,11 +54,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -88,34 +100,120 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
 
     val unresponsive by vm.unresponsive.collectAsStateWithLifecycle()
     val fault by vm.fault.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize()) {
-        fault?.let {
-            FaultBanner(it.title, it.hint, onDismiss = vm::dismissFault)
-            Spacer(Modifier.height(10.dp))
-        }
-        if (unresponsive) {
-            UnresponsiveBanner()
-            Spacer(Modifier.height(10.dp))
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (wide) {
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(Modifier.weight(1.15f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        MirrorPanel(vm, Modifier.fillMaxWidth())
-                        ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 210.dp)
+    val menu by vm.menu.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            fault?.let {
+                FaultBanner(it.title, it.hint, onDismiss = vm::dismissFault)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (unresponsive) {
+                UnresponsiveBanner()
+                Spacer(Modifier.height(10.dp))
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (wide) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.weight(1.15f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            MirrorPanel(vm, Modifier.fillMaxWidth())
+                            ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 210.dp)
+                        }
+                        MenuPanel(vm, Modifier.weight(1f).fillMaxSize())
                     }
-                    MenuPanel(vm, Modifier.weight(1f).fillMaxSize())
+                } else {
+                    var showMirror by rememberSaveable { mutableStateOf(true) }
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (showMirror) MirrorPanel(vm, Modifier.fillMaxWidth(), onCollapse = { showMirror = false })
+                        MenuPanel(
+                            vm, Modifier.weight(1f).fillMaxWidth(),
+                            onExpandMirror = if (showMirror) null else ({ showMirror = true }),
+                        )
+                        ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 168.dp)
+                    }
                 }
-            } else {
-                var showMirror by rememberSaveable { mutableStateOf(true) }
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (showMirror) MirrorPanel(vm, Modifier.fillMaxWidth(), onCollapse = { showMirror = false })
-                    MenuPanel(
-                        vm, Modifier.weight(1f).fillMaxWidth(),
-                        onExpandMirror = if (showMirror) null else ({ showMirror = true }),
-                    )
-                    ControlDeck(vm, Modifier.fillMaxWidth(), padSize = 168.dp)
+            }
+        }
+        // When Bruce opens its on-screen keyboard (WiFi password, SSID...), float the phone keyboard
+        // over everything so the user can type the whole string instead of nudging keys one by one.
+        menu?.keyboard?.let { kb ->
+            KeyboardSheet(
+                kb,
+                onSubmit = { vm.sendKeyboardText(it, kb.mask) },
+                onCancel = { vm.cancelKeyboard() },
+            )
+        }
+    }
+}
+
+/** Floating text-entry overlay mirroring Bruce's on-screen keyboard; sends the whole string at once. */
+@Composable
+private fun KeyboardSheet(
+    kb: BruceMenu.Keyboard,
+    onSubmit: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var text by rememberSaveable(kb.title, kb.mask, kb.max) { mutableStateOf("") }
+    var reveal by rememberSaveable(kb.title) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(kb.title, kb.mask) { runCatching { focus.requestFocus() } }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.74f))
+            // Swallow taps on the scrim so controls underneath can't be hit; dismiss is explicit.
+            .clickable(remember { MutableInteractionSource() }, indication = null) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        CyberPanel(
+            Modifier.padding(20.dp).fillMaxWidth().widthIn(max = 460.dp),
+            title = "Input ke Bruce",
+            accent = Cyber.Cyan,
+            trailing = { if (kb.mask) NeonChip("PASSWORD", Cyber.Violet) },
+        ) {
+            Text(
+                kb.title.ifBlank { "Masukkan teks" },
+                style = CyberType.Body, color = Cyber.TextDim,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { v -> text = (if (kb.max > 0) v.take(kb.max) else v).replace("\n", "") },
+                singleLine = true,
+                visualTransformation = if (kb.mask && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (kb.mask) KeyboardType.Password else KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { onSubmit(text) }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Cyber.Text,
+                    unfocusedTextColor = Cyber.Text,
+                    cursorColor = Cyber.Cyan,
+                    focusedBorderColor = Cyber.Cyan,
+                    unfocusedBorderColor = Cyber.Line,
+                    focusedContainerColor = Cyber.Surface.copy(alpha = 0.6f),
+                    unfocusedContainerColor = Cyber.Surface.copy(alpha = 0.6f),
+                ),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (kb.mask) {
+                    NeonChip(if (reveal) "SEMBUNYIKAN" else "LIHAT", Cyber.Violet, onClick = { reveal = !reveal })
                 }
+                Spacer(Modifier.weight(1f))
+                if (kb.max > 0) {
+                    Text("${text.length}/${kb.max}", style = CyberType.Small, color = Cyber.TextFaint)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeonButton("Batal", onClick = onCancel, accent = Cyber.Amber, modifier = Modifier.weight(1f))
+                NeonButton(
+                    "Kirim", onClick = { onSubmit(text) }, filled = true,
+                    accent = Cyber.Lime, modifier = Modifier.weight(1f),
+                )
             }
         }
     }

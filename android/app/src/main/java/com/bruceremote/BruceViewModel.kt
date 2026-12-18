@@ -418,6 +418,20 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _fault.value = null
     }
 
+    // Bruce's on-screen keyboard is open: hand it a whole string at once instead of nudging keys.
+    // The firmware intercepts "kb send"/"kb cancel" before the CLI, so these never hit backToMenu.
+    fun sendKeyboardText(text: String, masked: Boolean) {
+        val shown = if (masked) "•".repeat(text.length.coerceAtMost(32)) else text
+        appendTerminal(listOf(TermLine(lineId++, "⌨ $shown", LineKind.SENT, System.currentTimeMillis())))
+        write("kb send $text")
+        refreshSoon(500)
+    }
+
+    fun cancelKeyboard() {
+        write("kb cancel")
+        refreshSoon(400)
+    }
+
     fun choose(index: Int) {
         _menu.update { it?.copy(active = index) }
         write("options $index")
