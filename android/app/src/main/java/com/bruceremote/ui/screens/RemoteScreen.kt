@@ -87,7 +87,12 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
     }
 
     val unresponsive by vm.unresponsive.collectAsStateWithLifecycle()
+    val fault by vm.fault.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
+        fault?.let {
+            FaultBanner(it.title, it.hint, onDismiss = vm::dismissFault)
+            Spacer(Modifier.height(10.dp))
+        }
         if (unresponsive) {
             UnresponsiveBanner()
             Spacer(Modifier.height(10.dp))
@@ -113,6 +118,24 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FaultBanner(title: String, hint: String, onDismiss: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(8.dp))
+            .background(Cyber.Red.copy(alpha = 0.10f))
+            .border(1.dp, Cyber.Red.copy(alpha = 0.7f), rememberChamfer(8.dp))
+            .clickable(onClick = onDismiss)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, style = CyberType.BodyBold, color = Cyber.Red)
+        Text(hint, style = CyberType.Small, color = Cyber.TextDim)
+        Text("Ketuk untuk tutup", style = CyberType.Small, color = Cyber.TextFaint)
     }
 }
 
@@ -476,8 +499,13 @@ private fun ControlDeck(vm: BruceViewModel, modifier: Modifier, padSize: android
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 NeonButton(
-                    "Back", onClick = { vm.nav("esc") }, icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    "Back", onClick = { vm.back() }, icon = Icons.AutoMirrored.Filled.ArrowBack,
                     accent = Cyber.Amber, modifier = Modifier.fillMaxWidth(),
+                    onPressChange = { vm.holdNav("esc", it) },
+                )
+                Text(
+                    "Tahan BACK untuk paksa keluar dari fitur yang sibuk",
+                    style = CyberType.Small, color = Cyber.TextFaint,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NeonButton("Pg ◀", onClick = { vm.nav("prevpage") }, compact = true, modifier = Modifier.weight(1f))

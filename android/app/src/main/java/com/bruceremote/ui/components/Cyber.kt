@@ -34,10 +34,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,10 +198,18 @@ fun NeonButton(
     enabled: Boolean = true,
     filled: Boolean = false,
     compact: Boolean = false,
+    /** Called with true on finger down and false on release/cancel; for hold-to-repeat keys. */
+    onPressChange: ((Boolean) -> Unit)? = null,
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
+    if (onPressChange != null) {
+        val latest by rememberUpdatedState(onPressChange)
+        LaunchedEffect(pressed) { latest(pressed) }
+        // A key held while the screen leaves composition must not keep repeating.
+        DisposableEffect(Unit) { onDispose { latest(false) } }
+    }
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "press")
     val shape = rememberChamfer(if (compact) 7.dp else 10.dp)
     val color = if (enabled) accent else Cyber.TextFaint

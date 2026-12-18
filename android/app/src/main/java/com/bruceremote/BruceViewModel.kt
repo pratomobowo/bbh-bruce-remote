@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.bruceremote.bruce.BruceLines
 import com.bruceremote.bruce.BruceMenu
 import com.bruceremote.bruce.BruceStreamParser
+import com.bruceremote.bruce.DeviceFault
 import com.bruceremote.bruce.DrawOp
 import com.bruceremote.bruce.LineKind
 import com.bruceremote.bruce.ScreenRenderer
@@ -117,6 +118,10 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     // True when we are connected and polling but Bruce has gone quiet (crash / bootloop / wrong baud).
     private val _unresponsive = MutableStateFlow(false)
     val unresponsive: StateFlow<Boolean> = _unresponsive.asStateFlow()
+
+    // Set when the ESP32's own boot/panic output shows it restarted by itself (brownout, crash...).
+    private val _fault = MutableStateFlow<DeviceFault?>(null)
+    val fault: StateFlow<DeviceFault?> = _fault.asStateFlow()
 
     private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
     val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
@@ -236,6 +241,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _link.value = LinkState()
         _menu.value = null
         _screenLive.value = false
+        _fault.value = null
         reason?.let { toast(it); system(it) }
         refreshDevices()
     }
@@ -265,6 +271,9 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         val added = mutableListOf<TermLine>()
         for (raw in batch) {
             val line = BruceLines.clean(raw)
+            DeviceFault.fromLine(line)?.let { f ->
+                if (_fault.value != f) _fault.value = f
+            }
             BruceMenu.extract(line)?.let { json ->
                 BruceMenu.parse(json)?.let { m ->
                     _menu.value = m
@@ -315,8 +324,11 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             delay(1500)
             val s = _settings.value
             val online = _link.value.status == LinkStatus.ONLINE
+            // optionsJSON walks Bruce's shared `options` vector from the serial task while the main
+            // task may be rewriting it, so keep this fallback poll sparse. Every user action
+            // already refreshes the menu right after it (refreshSoon).
             if (online && s.autoRefresh && remoteVisible &&
-                System.currentTimeMillis() - lastTxAt > 1200
+                System.currentTimeMillis() - lastTxAt > POLL_IDLE_MS
             ) {
                 write("optionsJSON")
             }
@@ -365,6 +377,45 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     fun nav(action: String) {
         write("nav $action")
         refreshSoon(350)
+    }
+
+    // Bruce's input task wipes every key flag about every 75 ms, so one `nav esc` is only seen by
+    // a feature that happens to poll inside that window. WiFi scans and attack loops often don't,
+    // and the tap is lost. Holding a key re-sends it until released, like holding the real button.
+    private var holdJob: Job? = null
+    @Volatile private var holdRepeating = false
+    @Volatile private var holdEndedAt = 0L
+
+    /** Press (down = true) or release a key that should auto-repeat while held. */
+    fun holdNav(action: String, down: Boolean) {
+        holdJob?.cancel()
+        if (!down) {
+            if (holdRepeating) {
+                holdRepeating = false
+                holdEndedAt = System.currentTimeMillis()
+                refreshSoon(400)
+            }
+            return
+        }
+        holdJob = viewModelScope.launch {
+            delay(HOLD_START_MS)
+            holdRepeating = true
+            val until = System.currentTimeMillis() + HOLD_MAX_MS
+            while (isActive && System.currentTimeMillis() < until && _link.value.status == LinkStatus.ONLINE) {
+                write("nav $action")
+                delay(HOLD_REPEAT_MS)
+            }
+        }
+    }
+
+    /** Back/Esc tap. Ignored when it is just the release of a hold that already repeated Esc. */
+    fun back() {
+        if (holdRepeating || System.currentTimeMillis() - holdEndedAt < 300) return
+        nav("esc")
+    }
+
+    fun dismissFault() {
+        _fault.value = null
     }
 
     fun choose(index: Int) {
@@ -647,7 +698,11 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_TERMINAL_LINES = 2000
-        const val NO_REPLY_MS = 5000
+        const val NO_REPLY_MS = 9000
+        const val POLL_IDLE_MS = 3500L
+        const val HOLD_START_MS = 350L
+        const val HOLD_REPEAT_MS = 70L
+        const val HOLD_MAX_MS = 6000L
         /** How many times to (re)open the port and retry the bootloader sync before giving up. */
         const val CONNECT_REOPEN_TRIES = 3
         const val FLASH_SIZE = 4 * 1024 * 1024

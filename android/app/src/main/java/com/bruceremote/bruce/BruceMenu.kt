@@ -77,6 +77,7 @@ object BruceLines {
         Regex("""^Selected option \d+:.*"""),
         Regex(""".*Released after \d+ms.*"""),
         Regex("""^#\s*$"""),
+        Regex("""^(Next|Prev|Esc|Up|Down|Select|Next Page|Prev Page) Pressed\s*$"""),
     )
 
     /** Strips the "# " prompt Bruce prints before the next line of output. */
