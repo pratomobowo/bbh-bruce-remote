@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +88,7 @@ import com.bruceremote.ui.components.NeonChip
 import com.bruceremote.ui.components.NeonProgress
 import com.bruceremote.ui.components.rememberChamfer
 import com.bruceremote.bruce.BleDevice
+import com.bruceremote.bruce.BleHid
 import com.bruceremote.bruce.BleScanState
 import com.bruceremote.ui.theme.Cyber
 import com.bruceremote.ui.theme.CyberType
@@ -110,6 +113,9 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
     val bleLowRam by vm.bleLowRam.collectAsStateWithLifecycle()
     val ram by vm.ram.collectAsStateWithLifecycle()
     val bleScan by vm.bleScan.collectAsStateWithLifecycle()
+    val screenTextVersion by vm.screenTextVersion.collectAsStateWithLifecycle()
+    val mediaButtons = remember(menu) { menu?.let { BleHid.mediaButtons(it.options) } }
+    val isPresenter = remember(screenTextVersion) { BleHid.isPresenter(vm.screenText.snapshot().map { it.text }) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             fault?.let {
@@ -126,6 +132,14 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
             }
             bleScan?.let {
                 BleScanPanel(it, onDismiss = vm::dismissBleScan)
+                Spacer(Modifier.height(10.dp))
+            }
+            mediaButtons?.let {
+                MediaRemotePanel(it, onPress = vm::choose)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (isPresenter) {
+                PresenterPanel(onPrev = { vm.nav("prev") }, onSel = { vm.nav("sel") }, onNext = { vm.nav("next") })
                 Spacer(Modifier.height(10.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -255,6 +269,61 @@ private fun FaultBanner(title: String, hint: String, onDismiss: () -> Unit) {
 }
 
 /** Bruce refused to start BLE because WiFi left too little contiguous DMA memory. */
+/** Native pad for Bruce's BLE media remote: big buttons that select the real menu options by index. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaRemotePanel(buttons: List<BleHid.MediaButton>, onPress: (Int) -> Unit) {
+    CyberPanel(Modifier.fillMaxWidth(), title = "MEDIA REMOTE", accent = Cyber.Magenta) {
+        Text("Kirim tombol media ke device yang kepair ke ESP.", style = CyberType.Tiny, color = Cyber.TextDim)
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            buttons.forEach { b ->
+                val accent = when (b.kind) {
+                    BleHid.Media.PLAY_PAUSE -> Cyber.Lime
+                    BleHid.Media.VOL_UP, BleHid.Media.VOL_DOWN, BleHid.Media.MUTE -> Cyber.Cyan
+                    BleHid.Media.STOP -> Cyber.Red
+                    else -> Cyber.Violet
+                }
+                PadButton(b.label, accent, onClick = { onPress(b.index) })
+            }
+        }
+    }
+}
+
+/** Native pad for Bruce's BLE presenter: maps to the device nav keys it reads (prev/sel/next). */
+@Composable
+private fun PresenterPanel(onPrev: () -> Unit, onSel: () -> Unit, onNext: () -> Unit) {
+    CyberPanel(Modifier.fillMaxWidth(), title = "PRESENTER", accent = Cyber.Violet) {
+        Text("Remote slide ke device yang kepair. SEL buat timer.", style = CyberType.Tiny, color = Cyber.TextDim)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { PadButton("◀ PREV", Cyber.Violet, onClick = onPrev, fill = true) }
+            Box(Modifier.weight(1f)) { PadButton("● SEL", Cyber.Cyan, onClick = onSel, fill = true) }
+            Box(Modifier.weight(1f)) { PadButton("NEXT ▶", Cyber.Violet, onClick = onNext, fill = true) }
+        }
+    }
+}
+
+/** A chamfered neon button used by the HID pads. */
+@Composable
+private fun PadButton(label: String, accent: Color, onClick: () -> Unit, fill: Boolean = false) {
+    val shape = rememberChamfer(7.dp)
+    val base = Modifier
+        .then(if (fill) Modifier.fillMaxWidth() else Modifier.widthIn(min = 104.dp))
+        .clip(shape)
+        .background(accent.copy(alpha = 0.12f))
+        .border(1.dp, accent.copy(alpha = 0.75f), shape)
+        .clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 14.dp)
+    Box(base, contentAlignment = Alignment.Center) {
+        Text(label, style = CyberType.BodyBold, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** Native view of Bruce's BLE scan: a live, signal-sorted device list from the BLESCAN feed. */
 @Composable
 private fun BleScanPanel(scan: BleScanState, onDismiss: () -> Unit) {

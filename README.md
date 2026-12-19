@@ -19,6 +19,7 @@ App Android buat **flash** dan **remote** firmware [Bruce](https://github.com/pr
 
 - **Link**: deteksi device USB serial (CP210x, CH34x, FTDI, CDC), izin USB, connect otomatis saat dicolok.
 - **Remote**: daftar menu Bruce (`optionsJSON`) yang bisa di-tap, D-pad (`nav up/down/prev/next/sel/esc`), dan mirror layar Bruce (`display start`) dengan efek CRT.
+- **Remote HID native**: Media Cmds tampil sebagai pad tombol (prev/play/next, volume, mute), Presenter mode jadi pad slide (◀ PREV / ● SEL / NEXT ▶) ke device yang kepair ke ESP.
 - **BLE Scan native**: hasil scan BLE tampil sebagai daftar device (nama, MAC, RSSI + bar sinyal), diurut dari sinyal terkuat, bukan cuma teks layar.
 - **Flash**: download firmware dari GitHub Release atau pilih file `.bin`. Masuk bootloader otomatis lewat DTR/RTS (kalau gagal, app menunggu tombol **BOOT** seperti web flasher), flash terkompres, ganti baud (115200/460800/921600), verifikasi MD5, lalu reboot.
 - **Terminal**: kirim command Bruce manual. Output polling dan navigasi disaring biar ga berisik.
