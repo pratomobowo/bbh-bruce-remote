@@ -19,6 +19,8 @@ import com.bruceremote.bruce.BruceStreamParser
 import com.bruceremote.bruce.DeviceFault
 import com.bruceremote.bruce.DrawOp
 import com.bruceremote.bruce.LineKind
+import com.bruceremote.bruce.BleScan
+import com.bruceremote.bruce.BleScanState
 import com.bruceremote.bruce.RamLog
 import com.bruceremote.bruce.ScreenRenderer
 import com.bruceremote.bruce.ScreenText
@@ -135,6 +137,8 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     val ram: StateFlow<RamLog.Sample?> = _ram.asStateFlow()
     private val _bleLowRam = MutableStateFlow(false)
     val bleLowRam: StateFlow<Boolean> = _bleLowRam.asStateFlow()
+    private val _bleScan = MutableStateFlow<BleScanState?>(null)
+    val bleScan: StateFlow<BleScanState?> = _bleScan.asStateFlow()
 
     private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
     val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
@@ -257,6 +261,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _fault.value = null
         _ram.value = null
         _bleLowRam.value = false
+        _bleScan.value = null
         reason?.let { toast(it); system(it) }
         refreshDevices()
     }
@@ -291,6 +296,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             }
             RamLog.parse(line)?.let { _ram.value = it }
             if (RamLog.isBleLowRam(line)) _bleLowRam.value = true
+            if (BleScan.isFeedLine(line)) { _bleScan.value = BleScan.fold(_bleScan.value, line); continue }
             BruceMenu.extract(line)?.let { json ->
                 BruceMenu.parse(json)?.let { m ->
                     _menu.value = m
@@ -437,6 +443,10 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissBleLowRam() {
         _bleLowRam.value = false
+    }
+
+    fun dismissBleScan() {
+        _bleScan.value = null
     }
 
     // Bruce's on-screen keyboard is open: hand it a whole string at once instead of nudging keys.

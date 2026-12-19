@@ -192,3 +192,38 @@ edit("src/core/display.cpp",
      '            break;\n')
 
 print("[patch] feature-state patches applied")
+
+# --- Patch 4: structured BLE scan feed -----------------------------------------
+# ble_scan() already builds a loopOptions menu whose labels are each device's name-or-address,
+# so the remote sees a list but loses the MAC, RSSI and nameless entries. Emit one tab-delimited
+# line per device (and start/end markers) so the app can show a real device list. Serial only;
+# the on-device scan and menu are untouched.
+
+edit("src/modules/ble/ble_common.cpp",
+     '    displayTextLine("Scanning..");\n',
+     '    displayTextLine("Scanning..");\n'
+     '    Serial.println("BLESCAN start");\n')
+
+edit("src/modules/ble/ble_common.cpp",
+     '            bt_signal = String(advertisedDevice->getRSSI());\n',
+     '            bt_signal = String(advertisedDevice->getRSSI());\n'
+     '            {\n'
+     '                String bscanName = advertisedDevice->getName().c_str();\n'
+     '                bscanName.replace("\\t", " ");\n'
+     '                bscanName.replace("\\r", " ");\n'
+     '                bscanName.replace("\\n", " ");\n'
+     '                Serial.print("BLESCAN dev\\t");\n'
+     '                Serial.print(bt_signal);\n'
+     '                Serial.print("\\t");\n'
+     '                Serial.print(bt_address);\n'
+     '                Serial.print("\\t");\n'
+     '                Serial.println(bscanName);\n'
+     '            }\n')
+
+edit("src/modules/ble/ble_common.cpp",
+     '        if (options.size() >= MAX_DISPLAY_DEVICES) { options.emplace_back("... and more devices", nullptr); }\n',
+     '        if (options.size() >= MAX_DISPLAY_DEVICES) { options.emplace_back("... and more devices", nullptr); }\n'
+     '        Serial.print("BLESCAN end ");\n'
+     '        Serial.println(processedCount);\n')
+
+print("[patch] ble-scan feed patch applied")

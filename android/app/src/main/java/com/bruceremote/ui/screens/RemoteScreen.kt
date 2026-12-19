@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
@@ -83,6 +85,8 @@ import com.bruceremote.ui.components.NeonButton
 import com.bruceremote.ui.components.NeonChip
 import com.bruceremote.ui.components.NeonProgress
 import com.bruceremote.ui.components.rememberChamfer
+import com.bruceremote.bruce.BleDevice
+import com.bruceremote.bruce.BleScanState
 import com.bruceremote.ui.theme.Cyber
 import com.bruceremote.ui.theme.CyberType
 
@@ -105,6 +109,7 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
     val menu by vm.menu.collectAsStateWithLifecycle()
     val bleLowRam by vm.bleLowRam.collectAsStateWithLifecycle()
     val ram by vm.ram.collectAsStateWithLifecycle()
+    val bleScan by vm.bleScan.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             fault?.let {
@@ -117,6 +122,10 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
             }
             if (bleLowRam) {
                 BleLowRamBanner(ram, onDismiss = vm::dismissBleLowRam)
+                Spacer(Modifier.height(10.dp))
+            }
+            bleScan?.let {
+                BleScanPanel(it, onDismiss = vm::dismissBleScan)
                 Spacer(Modifier.height(10.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -246,6 +255,96 @@ private fun FaultBanner(title: String, hint: String, onDismiss: () -> Unit) {
 }
 
 /** Bruce refused to start BLE because WiFi left too little contiguous DMA memory. */
+/** Native view of Bruce's BLE scan: a live, signal-sorted device list from the BLESCAN feed. */
+@Composable
+private fun BleScanPanel(scan: BleScanState, onDismiss: () -> Unit) {
+    val devices = scan.sorted
+    CyberPanel(
+        Modifier.fillMaxWidth(),
+        title = "BLE SCAN",
+        accent = Cyber.Cyan,
+        trailing = {
+            val label = if (!scan.done) "memindai..." else "${devices.size} device"
+            Text(label, style = CyberType.Label, color = if (scan.done) Cyber.Lime else Cyber.Cyan)
+            Spacer(Modifier.width(10.dp))
+            IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                Icon(Icons.Filled.Close, "tutup", tint = Cyber.TextDim)
+            }
+        },
+    ) {
+        if (devices.isEmpty()) {
+            Text(
+                if (scan.done) "Ga ada device BLE kedetek." else "Nunggu device muncul...",
+                style = CyberType.Small, color = Cyber.TextDim,
+            )
+        } else {
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(devices, key = { it.address }) { BleDeviceRow(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BleDeviceRow(dev: BleDevice) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(6.dp))
+            .background(Cyber.Surface.copy(alpha = 0.6f))
+            .border(1.dp, Cyber.Line, rememberChamfer(6.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SignalBars(dev.bars)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (dev.hasName) dev.name else "(tanpa nama)",
+                style = CyberType.Body,
+                color = if (dev.hasName) Cyber.Text else Cyber.TextDim,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(dev.address.uppercase(), style = CyberType.Tiny, color = Cyber.TextFaint, maxLines = 1)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "${dev.rssi} dBm",
+            style = CyberType.Small,
+            color = when {
+                dev.bars >= 3 -> Cyber.Lime
+                dev.bars >= 2 -> Cyber.Amber
+                else -> Cyber.Red
+            },
+        )
+    }
+}
+
+/** Four rising bars; [filled] of them lit by signal strength. */
+@Composable
+private fun SignalBars(filled: Int) {
+    val color = when {
+        filled >= 3 -> Cyber.Lime
+        filled >= 2 -> Cyber.Amber
+        filled >= 1 -> Cyber.Red
+        else -> Cyber.TextFaint
+    }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (i in 0 until 4) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height((5 + i * 4).dp)
+                    .clip(rememberChamfer(1.dp))
+                    .background(if (i < filled) color else Cyber.Line),
+            )
+        }
+    }
+}
+
 @Composable
 private fun BleLowRamBanner(ram: RamLog.Sample?, onDismiss: () -> Unit) {
     Column(
