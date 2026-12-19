@@ -23,7 +23,12 @@ object Slip {
     }
 }
 
-/** Incremental SLIP decoder: bytes outside a frame are ignored (boot log noise). */
+/**
+ * Incremental SLIP decoder: bytes outside a frame are ignored (boot log noise).
+ *
+ * Every END both closes a frame and opens the next one. Line noise that happens to contain an END
+ * would otherwise swallow the real frame that follows it.
+ */
 class SlipDecoder {
     private val frame = ByteArrayOutputStream(512)
     private var inFrame = false
@@ -56,12 +61,16 @@ class SlipDecoder {
                 } else {
                     val done = frame.toByteArray()
                     frame.reset()
-                    inFrame = false
                     done
                 }
             }
             Slip.ESC -> { escaping = true; null }
-            else -> { frame.write(b); null }
+            else -> {
+                frame.write(b)
+                // No ROM reply is anywhere near this long: it is noise, so wait for the next END.
+                if (frame.size() > MAX_FRAME) reset()
+                null
+            }
         }
     }
 
@@ -69,5 +78,9 @@ class SlipDecoder {
         frame.reset()
         inFrame = false
         escaping = false
+    }
+
+    private companion object {
+        const val MAX_FRAME = 8192
     }
 }

@@ -17,6 +17,7 @@ import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.hoho.android.usbserial.util.SerialInputOutputManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
+import java.util.EnumSet
 import kotlin.coroutines.resume
 
 data class UsbDeviceInfo(
@@ -39,6 +40,7 @@ class UsbSerialLink(private val context: Context) {
 
     private var port: UsbSerialPort? = null
     private var ioManager: SerialInputOutputManager? = null
+    private var flashIo: SerialIo? = null
     var connectedDevice: UsbDeviceInfo? = null
         private set
     var baudRate: Int = ROM_BAUD
@@ -103,15 +105,9 @@ class UsbSerialLink(private val context: Context) {
         val p = driver.ports.first()
         p.open(connection)
         p.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        if (holdInReset) {
-            // RTS high → EN low on the DevKit auto-reset circuit: hold the chip in reset.
-            runCatching { p.setDTR(false) }
-            runCatching { p.setRTS(true) }
-        } else {
-            // Both lines released = EN high, IO0 high: chip runs normally.
-            runCatching { p.setDTR(false) }
-            runCatching { p.setRTS(false) }
-        }
+        // RTS alone → EN low on the DevKit auto-reset circuit: the chip is held in reset.
+        // Both lines released → EN high, IO0 high: the chip runs (or stays in the bootloader it is in).
+        runCatching { setLines(p, dtr = false, rts = holdInReset) }
         port = p
         baudRate = baud
         connectedDevice = info
@@ -140,6 +136,7 @@ class UsbSerialLink(private val context: Context) {
             }
         }
         port = null
+        flashIo = null
         connectedDevice = null
     }
 
@@ -169,22 +166,29 @@ class UsbSerialLink(private val context: Context) {
     }
 
     /**
-     * Blocking access for the flasher. The streaming reader blocks inside the port until it is closed,
-     * so callers must reopen the port (close + open) without starting the reader before using this.
+     * Blocking access for the flasher, one instance per opened port.
+     *
+     * Reads come from the same continuous reader the remote link uses, through a queue, instead of
+     * short-timeout bulk transfers: Android drops data when such a transfer times out mid-packet.
+     * The port must be freshly opened (close + open) so no streaming reader is attached to it.
      */
     fun blockingIo(): SerialIo {
+        flashIo?.let { return it }
         val p = port ?: throw IOException("Belum terhubung")
-        return object : SerialIo {
-            private val scratch = ByteArray(maxOf(4096, p.readEndpoint?.maxPacketSize ?: 64))
+        check(ioManager == null) { "Port masih dipakai reader remote; buka ulang port sebelum flash" }
+        val rx = RxQueue()
+        val manager = SerialInputOutputManager(p, object : SerialInputOutputManager.Listener {
+            override fun onNewData(data: ByteArray) = rx.offer(data)
+            override fun onRunError(e: Exception) = rx.fail(e)
+        })
+        manager.readBufferSize = 4096
+        ioManager = manager
+        manager.start()
 
+        val io = object : SerialIo {
             override fun write(data: ByteArray, timeoutMs: Int) = p.write(data, timeoutMs)
 
-            override fun read(buf: ByteArray, timeoutMs: Int): Int {
-                val n = p.read(scratch, timeoutMs.coerceAtLeast(1))
-                val count = minOf(n, buf.size)
-                if (count > 0) System.arraycopy(scratch, 0, buf, 0, count)
-                return count
-            }
+            override fun read(buf: ByteArray, timeoutMs: Int): Int = rx.read(buf, timeoutMs)
 
             override fun setBaudRate(baud: Int) {
                 p.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
@@ -193,11 +197,29 @@ class UsbSerialLink(private val context: Context) {
 
             override fun setDtr(on: Boolean) = p.setDTR(on)
             override fun setRts(on: Boolean) = p.setRTS(on)
+            override fun setDtrRts(dtr: Boolean, rts: Boolean): Boolean = setLines(p, dtr, rts)
 
             override fun purgeInput() {
                 runCatching { p.purgeHwBuffers(false, true) }
-                InputDrain.drain(baudRate) { p.read(scratch, 20) }
+                rx.clear()
             }
+        }
+        flashIo = io
+        return io
+    }
+
+    /** Sets DTR and RTS in one USB request when the driver can; returns false if it took two. */
+    private fun setLines(p: UsbSerialPort, dtr: Boolean, rts: Boolean): Boolean {
+        val lines = EnumSet.noneOf(UsbSerialPort.ControlLine::class.java)
+        if (dtr) lines.add(UsbSerialPort.ControlLine.DTR)
+        if (rts) lines.add(UsbSerialPort.ControlLine.RTS)
+        return try {
+            p.setControlLines(lines)
+            true
+        } catch (_: UnsupportedOperationException) {
+            p.setDTR(dtr)
+            p.setRTS(rts)
+            false
         }
     }
 

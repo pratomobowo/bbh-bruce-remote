@@ -11,6 +11,16 @@ interface SerialIo {
     fun setDtr(on: Boolean)
     fun setRts(on: Boolean)
 
-    /** Drops whatever is waiting in the receive path. Throws [StuckBridgeException] if it can never empty. */
+    /**
+     * Sets both control lines, in a single step when the adapter can do that.
+     * Returns false when they had to be changed one after the other (DTR first).
+     */
+    fun setDtrRts(dtr: Boolean, rts: Boolean): Boolean {
+        setDtr(dtr)
+        setRts(rts)
+        return false
+    }
+
+    /** Drops whatever is waiting in the receive path. */
     fun purgeInput()
 }

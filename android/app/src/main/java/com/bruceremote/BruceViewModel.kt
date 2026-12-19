@@ -22,6 +22,7 @@ import com.bruceremote.bruce.LineKind
 import com.bruceremote.bruce.RamLog
 import com.bruceremote.bruce.ScreenRenderer
 import com.bruceremote.bruce.ScreenText
+import com.bruceremote.esp.BootloaderUnreachable
 import com.bruceremote.esp.ChipInfo
 import com.bruceremote.esp.EspException
 import com.bruceremote.esp.EspLoader
@@ -30,7 +31,6 @@ import com.bruceremote.esp.FirmwareImage
 import com.bruceremote.esp.FlashCancelled
 import com.bruceremote.esp.FlashStage
 import com.bruceremote.esp.ImageKind
-import com.bruceremote.serial.StuckBridgeException
 import com.bruceremote.serial.UsbDeviceInfo
 import com.bruceremote.serial.UsbSerialLink
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +68,8 @@ data class FlashUi(
     val chip: ChipInfo? = null,
     val resultOk: Boolean? = null,
     val resultMessage: String? = null,
+    // The loader is waiting for the user to hold the BOOT button.
+    val waitingBoot: Boolean = false,
 ) {
     val progress: Float get() = if (totalBytes > 0) (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
 }
@@ -86,6 +88,8 @@ data class Settings(
     val flashBaud: Int = 460800,
     val verify: Boolean = true,
     val allowChipMismatch: Boolean = false,
+    // Skip the DTR/RTS auto-reset and go straight to waiting for the BOOT button.
+    val manualBoot: Boolean = false,
     val firmwareUrl: String = DEFAULT_FIRMWARE_URL,
     val offsetOverride: Int? = null,
 ) {
@@ -497,6 +501,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("flashBaud", s.flashBaud)
             .putBoolean("verify", s.verify)
             .putBoolean("allowChipMismatch", s.allowChipMismatch)
+            .putBoolean("manualBoot", s.manualBoot)
             .putString("firmwareUrl", s.firmwareUrl)
             .putInt("offsetOverride", s.offsetOverride ?: -1)
             .apply()
@@ -512,6 +517,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             flashBaud = prefs.getInt("flashBaud", d.flashBaud),
             verify = prefs.getBoolean("verify", d.verify),
             allowChipMismatch = prefs.getBoolean("allowChipMismatch", d.allowChipMismatch),
+            manualBoot = prefs.getBoolean("manualBoot", d.manualBoot),
             firmwareUrl = prefs.getString("firmwareUrl", null)?.takeIf { it.isNotBlank() } ?: d.firmwareUrl,
             offsetOverride = prefs.getInt("offsetOverride", -1).takeIf { it >= 0 },
         )
@@ -580,11 +586,12 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                 _screenLive.value = false
 
                 withContext(Dispatchers.IO) {
-                    // The streaming reader only stops when the port closes, so reopen in blocking mode.
+                    // The streaming reader only stops when the port closes, so reopen for the flasher.
                     // holdInReset keeps the chip in reset from the instant the port opens, so firmware
-                    // running at another baud can't flood the bridge before we sync.
+                    // running at another baud stays quiet until we ask for the bootloader.
+                    val auto = !s.manualBoot
                     link.close()
-                    link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = true)
+                    link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = auto)
                     reopened = true
                     fun newLoader() = EspLoader(
                         io = link.blockingIo(),
@@ -593,40 +600,41 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     var loader = newLoader()
                     stage(FlashStage.CONNECT)
-                    // Retry across a full port reopen. Closing + reopening toggles the CP2102 UART
-                    // (IFC_ENABLE off→on) — the strongest bridge reset available without a USB port
-                    // reset — so a wedged bridge gets a real chance to recover before we give up.
                     var chip: ChipInfo? = null
-                    var lastErr: Exception? = null
-                    for (t in 0 until CONNECT_REOPEN_TRIES) {
-                        if (cancelFlash) throw FlashCancelled()
-                        try {
-                            chip = loader.connect()
-                            break
-                        } catch (e: FlashCancelled) {
-                            throw e
-                        } catch (e: Exception) {
-                            lastErr = e
-                            if (t < CONNECT_REOPEN_TRIES - 1) {
-                                flashLog("Gagal masuk bootloader (${e.message}). Reset port & ulang (${t + 2}/$CONNECT_REOPEN_TRIES)...", LineKind.WARN)
+                    if (auto) {
+                        // Closing + reopening toggles the bridge's UART (CP210x IFC_ENABLE off→on), the
+                        // strongest reset of the USB-serial chip an app can do, so try once more after it.
+                        for (round in 1..AUTO_CONNECT_ROUNDS) {
+                            if (cancelFlash) throw FlashCancelled()
+                            try {
+                                chip = loader.connect()
+                                break
+                            } catch (e: BootloaderUnreachable) {
+                                flashLog("Auto-reset gagal: ${e.message}", LineKind.WARN)
                                 runCatching { link.close() }
                                 Thread.sleep(300)
-                                link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = true)
+                                // The last reopen leaves the lines released for the BOOT-button fallback.
+                                link.open(device, UsbSerialLink.ROM_BAUD, holdInReset = round < AUTO_CONNECT_ROUNDS)
                                 loader = newLoader()
                             }
                         }
                     }
-                    val chipOk = chip ?: throw (lastErr ?: EspException(
-                        "Gagal masuk mode bootloader. Cabut ESP32, tunggu 5 detik, colok lagi, lalu flash ulang."
-                    ))
+                    if (chip == null) {
+                        if (auto) flashLog("Beralih ke mode BOOT manual", LineKind.WARN)
+                        _flash.update { it.copy(waitingBoot = true) }
+                        try {
+                            chip = loader.connectManual(if (auto) MANUAL_WAIT_MS else MANUAL_WAIT_LONG_MS)
+                        } finally {
+                            _flash.update { it.copy(waitingBoot = false) }
+                        }
+                    }
+                    val chipOk = chip ?: throw EspException("Gagal masuk mode bootloader")
                     _flash.update { it.copy(chip = chipOk) }
                     stage(FlashStage.DETECT)
                     if (s.flashBaud != UsbSerialLink.ROM_BAUD) {
                         try {
                             loader.changeBaud(s.flashBaud)
-                        } catch (e: StuckBridgeException) {
-                            throw e
-                        } catch (e: Exception) {
+                        } catch (e: EspException) {
                             flashLog("Baud ${s.flashBaud} gagal, lanjut di ${UsbSerialLink.ROM_BAUD}", LineKind.WARN)
                             link.blockingIo().setBaudRate(UsbSerialLink.ROM_BAUD)
                         }
@@ -672,10 +680,9 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
                             // Leave the bootloader so whatever firmware is on the chip runs again.
                             runCatching {
                                 val io = link.blockingIo()
-                                io.setDtr(false)
-                                io.setRts(true)
+                                io.setDtrRts(false, true)
                                 Thread.sleep(100)
-                                io.setRts(false)
+                                io.setDtrRts(false, false)
                             }
                         }
                         link.close()
@@ -736,8 +743,10 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         const val HOLD_START_MS = 350L
         const val HOLD_REPEAT_MS = 70L
         const val HOLD_MAX_MS = 6000L
-        /** How many times to (re)open the port and retry the bootloader sync before giving up. */
-        const val CONNECT_REOPEN_TRIES = 3
+        /** Auto-reset rounds (each on a freshly opened port) before falling back to the BOOT button. */
+        const val AUTO_CONNECT_ROUNDS = 2
+        const val MANUAL_WAIT_MS = 30_000L
+        const val MANUAL_WAIT_LONG_MS = 45_000L
         const val FLASH_SIZE = 4 * 1024 * 1024
         val FLASH_BAUDS = listOf(115200, 460800, 921600)
     }

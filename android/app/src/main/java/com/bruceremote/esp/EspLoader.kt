@@ -7,7 +7,10 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.Deflater
 
-class EspException(message: String) : Exception(message)
+open class EspException(message: String) : Exception(message)
+
+/** No sync with the ROM bootloader; the message says what the chip was seen doing instead. */
+class BootloaderUnreachable(message: String) : EspException(message)
 class FlashCancelled : Exception("Dibatalkan")
 
 data class ChipInfo(val name: String, val magic: Long, val mac: String?)
@@ -35,48 +38,129 @@ class EspLoader(
 
     // ---------------------------------------------------------------- connect
 
-    fun connect(attempts: Int = 6): ChipInfo {
-        log("Masuk mode bootloader...")
-        for (attempt in 0 until attempts) {
-            checkCancel()
-            resetToBootloader(extraDelay = attempt % 2 == 1)
-            if (trySync()) {
-                log("Sync OK")
-                return detectChip()
+    private val sniffer = BootSniffer()
+    private var sniffing = false
+    private var sawDownloadMode = false
+    private var sawNormalBoot: String? = null
+    private var sawNoise = false
+
+    /**
+     * Reaches the bootloader by driving EN and IO0 through the adapter's DTR/RTS lines.
+     * Throws [BootloaderUnreachable] with a diagnosis when no reset strategy works; [connectManual] is
+     * the fallback.
+     */
+    fun connect(attempts: Int = RESET_STRATEGIES.size): ChipInfo {
+        log("Masuk mode bootloader (auto-reset)...")
+        io.purgeInput()
+        sniffing = true
+        try {
+            for (attempt in 0 until attempts) {
+                checkCancel()
+                val strategy = RESET_STRATEGIES[attempt % RESET_STRATEGIES.size]
+                sniffer.reset()
+                resetToBootloader(strategy.tight, strategy.extraDelay)
+                if (trySync(SYNC_TRIES)) {
+                    log("Sync OK")
+                    return detectChip()
+                }
+                noteAttempt()
+                log("Sync gagal (${attempt + 1}/$attempts, reset ${strategy.label}): ${attemptSummary()}")
             }
-            log("Sync gagal (percobaan ${attempt + 1}/$attempts)")
+        } finally {
+            sniffing = false
         }
-        throw EspException(
-            "Tidak bisa masuk bootloader. Tahan tombol BOOT di board saat menekan FLASH, lalu coba lagi."
-        )
+        throw BootloaderUnreachable(diagnosis())
     }
 
-    /** esptool ClassicReset: RTS drives EN, DTR drives IO0 through the DevKit's transistor pair. */
-    fun resetToBootloader(extraDelay: Boolean) {
-        io.setDtr(false)
-        io.setRts(true)
-        sleeper.sleep(100)
-        io.setDtr(true)
-        io.setRts(false)
-        sleeper.sleep(if (extraDelay) 550 else 50)
-        io.setDtr(false)
+    /**
+     * Waits for the user to put the chip in download mode with the BOOT button, the way web flashers do.
+     * The lines stay released so a chip that is already waiting is left alone. With [pulseEn] the chip is
+     * also reset every few seconds, so simply holding BOOT is enough when the adapter can drive EN.
+     */
+    fun connectManual(waitMs: Long = MANUAL_WAIT_MS, pulseEn: Boolean = true): ChipInfo {
+        io.setDtrRts(false, false)
+        log("Tahan tombol BOOT di board, jangan dilepas sampai muncul \"Sync OK\".")
+        log("Kalau 5 detik belum nyambung: sambil BOOT tetap ditahan, pencet tombol EN sekali.")
+        sniffing = true
+        try {
+            sniffer.reset()
+            val start = nowMs()
+            var lastPulse = start - EN_PULSE_EVERY_MS
+            var lastNote = start
+            var announced = false
+            while (true) {
+                checkCancel()
+                if (trySync(1)) {
+                    log("Sync OK. Tombol BOOT boleh dilepas sekarang.")
+                    return detectChip()
+                }
+                noteAttempt()
+                if (!announced && sniffer.sawDownloadMode) {
+                    announced = true
+                    log("ESP sudah di mode download, menyambung...")
+                }
+                val now = nowMs()
+                if (now - start >= waitMs) break
+                if (now - lastNote >= 5000) {
+                    lastNote = now
+                    log("Menunggu tombol BOOT... sisa ${(waitMs - (now - start)) / 1000} detik")
+                }
+                if (pulseEn && now - lastPulse >= EN_PULSE_EVERY_MS) {
+                    lastPulse = now
+                    // Reset with IO0 untouched: BOOT held down makes this land in download mode.
+                    sniffer.reset()
+                    io.setDtrRts(false, true)
+                    sleeper.sleep(100)
+                    io.setDtrRts(false, false)
+                    sleeper.sleep(60)
+                } else {
+                    sleeper.sleep(120)
+                }
+            }
+        } finally {
+            sniffing = false
+        }
+        throw BootloaderUnreachable(diagnosis())
+    }
+
+    /**
+     * EN and IO0 hang off RTS and DTR through the DevKit's two-transistor circuit: RTS alone pulls EN
+     * low, DTR alone pulls IO0 low. Going from "EN low" to "IO0 low" one line at a time passes through
+     * a state where both are released, and a chip that leaves reset there boots its firmware instead of
+     * the bootloader. [tight] switches both lines in one USB request (esptool's UnixTightReset).
+     */
+    fun resetToBootloader(tight: Boolean, extraDelay: Boolean) {
+        val hold = if (extraDelay) 550L else 50L
+        if (tight) {
+            io.setDtrRts(false, true)
+            sleeper.sleep(100)
+            io.setDtrRts(true, false)
+            sleeper.sleep(hold)
+            io.setDtrRts(false, false)
+        } else {
+            io.setDtr(false)
+            io.setRts(true)
+            sleeper.sleep(100)
+            io.setDtr(true)
+            io.setRts(false)
+            sleeper.sleep(hold)
+            io.setDtr(false)
+        }
     }
 
     fun hardReset() {
-        io.setDtr(false)
-        io.setRts(true)
+        io.setDtrRts(false, true)
         sleeper.sleep(100)
-        io.setRts(false)
+        io.setDtrRts(false, false)
     }
 
-    private fun trySync(): Boolean {
-        io.purgeInput()
-        clearPending()
+    private fun trySync(tries: Int): Boolean {
         val payload = byteArrayOf(0x07, 0x07, 0x12, 0x20) + ByteArray(32) { 0x55 }
-        repeat(5) {
+        repeat(tries) {
             checkCancel()
+            drainNoise()
             try {
-                command(CMD_SYNC, payload, timeoutMs = 120)
+                command(CMD_SYNC, payload, timeoutMs = SYNC_TIMEOUT_MS)
                 // The ROM answers SYNC several times; swallow the extras.
                 drainResponses(150)
                 return true
@@ -85,6 +169,50 @@ class EspLoader(
             }
         }
         return false
+    }
+
+    /** Reads away what arrived before we speak (boot log, a running firmware), keeping it for the diagnosis. */
+    private fun drainNoise() {
+        clearPending()
+        val deadline = nowMs() + NOISE_DRAIN_MS
+        while (nowMs() < deadline) {
+            val n = io.read(readBuf, 10)
+            if (n <= 0) break
+            sniffer.feed(readBuf, n)
+        }
+    }
+
+    private fun noteAttempt() {
+        when (sniffer.verdict) {
+            BootSniffer.Verdict.DOWNLOAD_MODE -> sawDownloadMode = true
+            BootSniffer.Verdict.NORMAL_BOOT -> sawNormalBoot = sniffer.bootMode
+            BootSniffer.Verdict.NOISE -> sawNoise = true
+            BootSniffer.Verdict.SILENT -> Unit
+        }
+    }
+
+    private fun attemptSummary(): String = when (sniffer.verdict) {
+        BootSniffer.Verdict.DOWNLOAD_MODE -> "ESP di mode download tapi tidak membalas"
+        BootSniffer.Verdict.NORMAL_BOOT -> "ESP boot normal (boot:0x${sniffer.bootMode}), bukan mode download"
+        BootSniffer.Verdict.NOISE -> "${sniffer.bytes} byte masuk, bukan dari bootloader"
+        BootSniffer.Verdict.SILENT -> "ESP diam"
+    }
+
+    /** What the failed attempts showed, most specific first, with the step that fixes it. */
+    private fun diagnosis(): String = when {
+        sawDownloadMode ->
+            "ESP sudah masuk mode download tapi tidak membalas. Data dari HP tidak sampai ke ESP: " +
+                "ganti kabel data / adaptor OTG, lalu coba lagi."
+        sawNormalBoot != null ->
+            "ESP ter-reset tapi boot normal (boot:0x$sawNormalBoot), bukan mode download: pin BOOT tidak " +
+                "tertahan. Tahan tombol BOOT di board saat CONNECT, atau nyalakan \"BOOT manual\"."
+        sawNoise ->
+            "ESP terus mengirim data tapi tidak pernah masuk bootloader (firmware masih jalan, reset tidak " +
+                "sampai ke chip). Tahan BOOT lalu pencet EN di board. Kalau tetap gagal: cabut ESP32, " +
+                "tunggu 10 detik, colok lagi."
+        else ->
+            "Tidak ada data sama sekali dari ESP. Cek kabel (harus kabel data, bukan kabel charge) dan " +
+                "adaptor OTG, lalu tahan BOOT dan pencet EN di board."
     }
 
     private fun drainResponses(timeoutMs: Int) {
@@ -235,6 +363,7 @@ class EspLoader(
             val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
             if (remaining <= 0) return null
             val n = io.read(readBuf, minOf(remaining, 100))
+            if (sniffing && n > 0) sniffer.feed(readBuf, n)
             for (i in 0 until n) pending.addLast(readBuf[i])
         }
     }
@@ -247,6 +376,10 @@ class EspLoader(
     private fun checkCancel() {
         if (isCancelled()) throw FlashCancelled()
     }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
+
+    private class ResetStrategy(val label: String, val tight: Boolean, val extraDelay: Boolean)
 
     companion object {
         const val CMD_FLASH_BEGIN = 0x02
@@ -266,6 +399,19 @@ class EspLoader(
         const val ROM_FLASH_WRITE_SIZE = 0x400
 
         const val DEFAULT_TIMEOUT_MS = 3000
+        const val SYNC_TIMEOUT_MS = 120
+        const val SYNC_TRIES = 5
+        const val NOISE_DRAIN_MS = 120
+        const val MANUAL_WAIT_MS = 30_000L
+        const val EN_PULSE_EVERY_MS = 3_000L
+
+        /** Tried in order, as esptool does: the glitch-free reset first, then the classic sequence. */
+        private val RESET_STRATEGIES = listOf(
+            ResetStrategy("serentak", tight = true, extraDelay = false),
+            ResetStrategy("serentak+tunda", tight = true, extraDelay = true),
+            ResetStrategy("klasik", tight = false, extraDelay = false),
+            ResetStrategy("klasik+tunda", tight = false, extraDelay = true),
+        )
         const val MAX_EXTRA_RESPONSES = 32
         const val BLOCK_TIMEOUT_MS = 10_000
         const val ERASE_TIMEOUT_PER_MB_MS = 30_000

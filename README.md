@@ -19,7 +19,7 @@ App Android buat **flash** dan **remote** firmware [Bruce](https://github.com/pr
 
 - **Link**: deteksi device USB serial (CP210x, CH34x, FTDI, CDC), izin USB, connect otomatis saat dicolok.
 - **Remote**: daftar menu Bruce (`optionsJSON`) yang bisa di-tap, D-pad (`nav up/down/prev/next/sel/esc`), dan mirror layar Bruce (`display start`) dengan efek CRT.
-- **Flash**: download firmware dari GitHub Release atau pilih file `.bin`. Masuk bootloader otomatis lewat DTR/RTS, flash terkompres, ganti baud (115200/460800/921600), verifikasi MD5, lalu reboot.
+- **Flash**: download firmware dari GitHub Release atau pilih file `.bin`. Masuk bootloader otomatis lewat DTR/RTS (kalau gagal, app menunggu tombol **BOOT** seperti web flasher), flash terkompres, ganti baud (115200/460800/921600), verifikasi MD5, lalu reboot.
 - **Terminal**: kirim command Bruce manual. Output polling dan navigasi disaring biar ga berisik.
 
 ## Build
@@ -71,8 +71,11 @@ Apa arti tiap kondisi dan apa yang harus dilakukan:
 
 | Gejala / pesan | Artinya | Tindakan |
 |---|---|---|
-| **"Chip USB-serial nyangkut..."** saat flash | CP2102 mengulang data lama, port nggak bisa dikosongkan | Cabut ESP32, tunggu 10 detik, colok lagi, flash ulang |
-| Flash diam di **CONNECT / "Sync gagal"** | Belum masuk mode bootloader | Tahan tombol **BOOT** saat tekan Flash, lepas setelah "Sync OK" |
+| Flash berhenti di **CONNECT**, muncul kotak **"TAHAN TOMBOL BOOT"** | Auto-reset DTR/RTS nggak berhasil di kombinasi HP/kabel/board ini | Tahan **BOOT** di board sampai log menulis "Sync OK". Kalau 5 detik belum nyambung, sambil BOOT ditahan pencet **EN** sekali |
+| Error **"boot normal (boot:0x13)"** | ESP ter-reset tapi pin BOOT nggak tertahan | Tahan **BOOT** saat CONNECT, atau nyalakan opsi **BOOT manual** di Flash |
+| Error **"sudah masuk mode download tapi tidak membalas"** | Data dari HP nggak sampai ke ESP | Ganti kabel data / adaptor OTG |
+| Error **"terus mengirim data tapi tidak pernah masuk bootloader"** | Reset nggak sampai ke chip, firmware lama masih jalan | Tahan **BOOT** lalu pencet **EN**; kalau tetap gagal cabut ESP32 10 detik lalu colok lagi |
+| Error **"Tidak ada data sama sekali dari ESP"** | Kabel charge-only atau adaptor OTG bermasalah | Pakai kabel data, cek adaptor OTG |
 | **"Firmware ini untuk chip lain..."** | File .bin bukan untuk ESP32 klasik | Pakai file ESP32 yang benar; override hanya kalau yakin (toggle *Izinkan chip beda*) |
 | Banner **"ESP32 tidak membalas"** di Remote | Firmware crash/bootloop, kabel longgar, atau baud nggak cocok | Cabut-colok → Connect ulang; kalau berulang cek daya/antena/kabel |
 | Serangan WiFi (mis. **Funny SSID**) "jalan" tapi SSID nggak muncul di HP | Biasanya antena: **WROOM-32U wajib antena u.FL** | Pasang antena; scan pakai WiFi Analyzer, Lokasi HP nyala, jarak ~1 m |

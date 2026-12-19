@@ -1,7 +1,5 @@
 package com.bruceremote.esp
 
-import com.bruceremote.serial.SerialIo
-import com.bruceremote.serial.StuckBridgeException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,8 +8,6 @@ import org.junit.Test
 import kotlin.random.Random
 
 class EspLoaderTest {
-    private val noSleep = Sleeper { }
-
     private fun mergedImage(size: Int): ByteArray {
         val rnd = Random(42)
         val img = ByteArray(size) { if (it % 7 == 0) rnd.nextInt(256).toByte() else (it % 13).toByte() }
@@ -25,7 +21,7 @@ class EspLoaderTest {
     @Test
     fun flashesAndVerifiesMergedImage() {
         val rom = FakeEspRom()
-        val loader = EspLoader(rom, sleeper = noSleep)
+        val loader = EspLoader(rom, sleeper = rom)
         val chip = loader.connect()
         assertEquals("ESP32", chip.name)
         assertEquals("24:0A:8C:4B:12:34", chip.mac)
@@ -55,7 +51,7 @@ class EspLoaderTest {
     @Test
     fun flashesAtAppOffset() {
         val rom = FakeEspRom()
-        val loader = EspLoader(rom, sleeper = noSleep)
+        val loader = EspLoader(rom, sleeper = rom)
         loader.connect()
         val image = ByteArray(70_000) { (it * 31).toByte() }
         loader.flashCompressed(image, 0x10000)
@@ -66,7 +62,7 @@ class EspLoaderTest {
     @Test
     fun md5MismatchIsReported() {
         val rom = FakeEspRom()
-        val loader = EspLoader(rom, sleeper = noSleep)
+        val loader = EspLoader(rom, sleeper = rom)
         loader.connect()
         val image = ByteArray(5000) { 1 }
         loader.flashCompressed(image, 0)
@@ -82,7 +78,7 @@ class EspLoaderTest {
     @Test
     fun rejectsNonClassicChip() {
         val rom = FakeEspRom(magic = 0x9L)
-        val loader = EspLoader(rom, sleeper = noSleep)
+        val loader = EspLoader(rom, sleeper = rom)
         try {
             loader.connect()
             fail("expected rejection")
@@ -95,7 +91,7 @@ class EspLoaderTest {
     fun cancelStopsWrite() {
         val rom = FakeEspRom()
         var cancel = false
-        val loader = EspLoader(rom, sleeper = noSleep, isCancelled = { cancel })
+        val loader = EspLoader(rom, sleeper = rom, isCancelled = { cancel })
         loader.connect()
         val image = ByteArray(200_000) { (it xor (it shr 3)).toByte() }
         try {
@@ -106,15 +102,142 @@ class EspLoaderTest {
     }
 
     @Test
-    fun stuckBridgeStopsConnectInsteadOfHanging() {
-        val rom = object : SerialIo by FakeEspRom() {
-            override fun purgeInput(): Unit = throw StuckBridgeException()
-        }
+    fun switchingBothLinesAtOnceSurvivesAResetCircuitWithoutCapacitor() {
+        val rom = FakeEspRom(enCapacitor = false, atomicLines = true)
+        EspLoader(rom, sleeper = rom).connect()
+        assertTrue(rom.inBootloader)
+        assertEquals(1, rom.resets)
+    }
+
+    @Test
+    fun oneLineAtATimeOnThatCircuitIsDiagnosedAsNormalBoot() {
+        val rom = FakeEspRom(enCapacitor = false, atomicLines = false)
         try {
-            EspLoader(rom, sleeper = noSleep).connect()
-            fail("expected stuck bridge")
-        } catch (_: StuckBridgeException) {
+            EspLoader(rom, sleeper = rom).connect(attempts = 2)
+            fail("expected the bootloader to be unreachable")
+        } catch (e: BootloaderUnreachable) {
+            assertTrue(e.message!!, e.message!!.contains("boot:0x13"))
         }
+    }
+
+    @Test
+    fun linesThatReachNothingAreDiagnosedAsSilence() {
+        val rom = FakeEspRom(linesConnected = false)
+        try {
+            EspLoader(rom, sleeper = rom).connect(attempts = 1)
+            fail("expected the bootloader to be unreachable")
+        } catch (e: BootloaderUnreachable) {
+            assertTrue(e.message!!, e.message!!.contains("Tidak ada data"))
+        }
+    }
+
+    @Test
+    fun runningFirmwareFloodIsDiagnosedInsteadOfAbortingOrHanging() {
+        val rom = FakeEspRom(linesConnected = false, firmwareNoise = true)
+        try {
+            EspLoader(rom, sleeper = rom).connect(attempts = 1)
+            fail("expected the bootloader to be unreachable")
+        } catch (e: BootloaderUnreachable) {
+            assertTrue(e.message!!, e.message!!.contains("terus mengirim data"))
+        }
+    }
+
+    @Test
+    fun noisyFirmwareDoesNotPreventAutoReset() {
+        val rom = FakeEspRom(firmwareNoise = true)
+        assertEquals("ESP32", EspLoader(rom, sleeper = rom).connect().name)
+        assertEquals(1, rom.resets)
+    }
+
+    @Test
+    fun classicSequenceStillWorksOnAnAdapterThatCannotSwitchBothLines() {
+        val rom = FakeEspRom(atomicLines = false)
+        EspLoader(rom, sleeper = rom).connect()
+        assertEquals(1, rom.resets)
+    }
+
+    @Test
+    fun bootAndEnButtonsConnectWhenTheLinesDoNothing() {
+        val rom = FakeEspRom(linesConnected = false)
+        var sleeps = 0
+        val user = Sleeper {
+            rom.sleep(it)
+            // The user reacts a little after the prompt: hold BOOT, tap EN.
+            if (++sleeps == 3) {
+                rom.bootButton = true
+                rom.pressEn()
+            }
+        }
+        val log = mutableListOf<String>()
+        val chip = EspLoader(rom, log = { log += it }, sleeper = user).connectManual(waitMs = 20_000)
+        assertEquals("ESP32", chip.name)
+        assertTrue(log.any { it.contains("BOOT") })
+    }
+
+    @Test
+    fun holdingBootIsEnoughWhenTheAdapterCanResetTheChip() {
+        val rom = FakeEspRom()
+        rom.bootButton = true
+        EspLoader(rom, sleeper = rom).connectManual(waitMs = 20_000)
+        assertTrue(rom.inBootloader)
+    }
+
+    @Test
+    fun chipAlreadyInDownloadModeIsNotResetByManualConnect() {
+        val rom = FakeEspRom()
+        rom.bootButton = true
+        rom.pressEn()
+        rom.bootButton = false
+        EspLoader(rom, sleeper = rom).connectManual(waitMs = 20_000)
+        assertEquals(1, rom.resets)
+    }
+
+    @Test
+    fun manualConnectGivesUpAfterTheWait() {
+        val rom = FakeEspRom(linesConnected = false)
+        try {
+            EspLoader(rom, sleeper = rom).connectManual(waitMs = 300)
+            fail("expected the bootloader to be unreachable")
+        } catch (_: BootloaderUnreachable) {
+        }
+    }
+
+    @Test
+    fun wrongChipIsNotReportedAsUnreachable() {
+        try {
+            val rom = FakeEspRom(magic = 0x9L)
+            EspLoader(rom, sleeper = rom).connect()
+            fail("expected rejection")
+        } catch (e: EspException) {
+            assertTrue(e !is BootloaderUnreachable)
+        }
+    }
+
+    @Test
+    fun noiseContainingAnEndByteDoesNotSwallowTheNextFrame() {
+        val payload = byteArrayOf(0x01, 0x08, 0x04, 0x00, 0x07, 0x07, 0x12, 0x20)
+        val decoder = SlipDecoder()
+        val frames = mutableListOf<ByteArray>()
+        val noise = byteArrayOf(0x41, 0xC0.toByte(), 0x42, 0x43)
+        (noise + Slip.encode(payload)).forEach { b -> decoder.feed(b.toInt())?.let { frames += it } }
+        assertArrayEquals(payload, frames.last())
+    }
+
+    @Test
+    fun sniffsTheBootModeTheRomAnnounces() {
+        fun sniff(text: String) = BootSniffer().apply { text.toByteArray().let { feed(it, it.size) } }
+
+        val download = sniff("rst:0x1 (POWERON_RESET),boot:0x3 (DOWNLOAD_BOOT(UART0/UART1/SDIO_REI_REO_V2))\r\nwaiting for download\r\n")
+        assertEquals(BootSniffer.Verdict.DOWNLOAD_MODE, download.verdict)
+
+        val normal = sniff("rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n")
+        assertEquals(BootSniffer.Verdict.NORMAL_BOOT, normal.verdict)
+        assertEquals("13", normal.bootMode)
+
+        val noise = BootSniffer().apply { feed(ByteArray(200) { (it * 37 or 0x80).toByte() }, 200) }
+        assertEquals(BootSniffer.Verdict.NOISE, noise.verdict)
+
+        assertEquals(BootSniffer.Verdict.SILENT, BootSniffer().verdict)
     }
 
     @Test

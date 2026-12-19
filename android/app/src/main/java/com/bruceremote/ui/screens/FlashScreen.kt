@@ -112,8 +112,8 @@ private fun TargetPanel(vm: BruceViewModel) {
         InfoRow("FLASH", "4 MB (WROOM-32/32U)")
         Spacer(Modifier.height(8.dp))
         Text(
-            "Board DevKit otomatis masuk mode download lewat DTR/RTS. Kalau sync gagal terus, " +
-                "tahan tombol BOOT saat proses CONNECT.",
+            "App coba auto-reset dulu (DTR/RTS). Kalau gagal, app menunggu ±30 detik: tahan tombol " +
+                "BOOT di board sampai muncul \"Sync OK\".",
             style = CyberType.Tiny, color = Cyber.TextDim,
         )
     }
@@ -211,6 +211,10 @@ private fun OptionsPanel(vm: BruceViewModel) {
             s.verify, { v -> vm.updateSettings { it.copy(verify = v) } }, Cyber.Violet,
         )
         SettingRow(
+            "BOOT manual", "Lewati auto-reset, langsung tunggu tombol BOOT (kalau auto-reset selalu gagal)",
+            s.manualBoot, { v -> vm.updateSettings { it.copy(manualBoot = v) } }, Cyber.Amber,
+        )
+        SettingRow(
             "Izinkan chip beda", "Tetap flash walau firmware bukan untuk ESP32 klasik (jarang perlu)",
             s.allowChipMismatch, { v -> vm.updateSettings { it.copy(allowChipMismatch = v) } }, Cyber.Red,
         )
@@ -271,6 +275,10 @@ private fun ProgressPanel(vm: BruceViewModel) {
                 style = CyberType.BodyBold, color = accent,
             )
         }
+        if (f.waitingBoot) {
+            Spacer(Modifier.height(12.dp))
+            BootPrompt()
+        }
         if (f.running) {
             Spacer(Modifier.height(10.dp))
             Text(
@@ -290,6 +298,28 @@ private fun ProgressPanel(vm: BruceViewModel) {
                 accent = Cyber.Magenta, filled = true, modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+/** Shown while the loader waits for the BOOT button, so the instruction is not buried in the log. */
+@Composable
+private fun BootPrompt() {
+    val shape = rememberChamfer(9.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Cyber.Amber.copy(alpha = 0.12f))
+            .border(1.dp, Cyber.Amber, shape)
+            .padding(12.dp),
+    ) {
+        Text("TAHAN TOMBOL BOOT DI BOARD", style = CyberType.BodyBold, color = Cyber.Amber)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Jangan dilepas sampai log menulis \"Sync OK\". Kalau 5 detik belum nyambung, sambil BOOT " +
+                "tetap ditahan pencet tombol EN sekali.",
+            style = CyberType.Small, color = Cyber.Text,
+        )
     }
 }
 
