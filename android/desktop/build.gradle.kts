@@ -27,7 +27,15 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
     implementation("com.fazecast:jSerialComm:2.11.0")
+    testImplementation("junit:junit:4.13.2")
 }
+
+// Keep the installer's internal version in step with the repo's VERSION file (the release tag source).
+// jpackage wants a plain major.minor.patch, so fall back if VERSION is missing or oddly shaped.
+val appVersion: String = runCatching {
+    val raw = rootProject.file("../VERSION").readText().trim()
+    if (Regex("""\d+\.\d+\.\d+""").matches(raw)) raw else "1.0.0"
+}.getOrDefault("1.0.0")
 
 compose.desktop {
     application {
@@ -35,7 +43,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "BruceRemote"
-            packageVersion = "1.0.0"
+            packageVersion = appVersion
             windows {
                 menuGroup = "Bruce Remote"
                 // A stable UUID keeps upgrades replacing the same install instead of stacking.

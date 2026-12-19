@@ -1,16 +1,22 @@
 # Bruce Remote
 
-App Android buat **flash** dan **remote** firmware [Bruce](https://github.com/pr3y/Bruce) di ESP32 tanpa layar/tombol, lewat kabel USB OTG.
+App **Android** + **Windows desktop** buat **flash** dan **remote** firmware [Bruce](https://github.com/pr3y/Bruce) di ESP32 tanpa layar/tombol, lewat USB.
 
 ```
-[HP / Tablet] ──USB OTG── [ESP32 DevKit (CP2102)] ── Bruce headless
+[HP / Tablet] ──USB OTG──┐
+                         ├─ [ESP32 DevKit (CP2102)] ── Bruce headless
+[PC Windows] ──USB COM───┘
 ```
+
+Desktop pakai COM port (driver CP210x), Android pakai USB-OTG. Logic flasher + parser-nya sama (modul `:core` dipake bareng); cuma transport & UI yang beda per-platform.
 
 ## Isi repo
 
 | Folder | Isi |
 |---|---|
-| `android/` | App Android (Kotlin + Jetpack Compose, UI tema cyber) |
+| `android/app/` | App Android (Kotlin + Jetpack Compose, UI tema cyber) |
+| `android/core/` | Logic bersama pure-Kotlin: protokol flasher (EspLoader/Slip) + parser Bruce |
+| `android/desktop/` | App Windows desktop (Compose Desktop + jSerialComm) |
 | `firmware/boards/esp32-headless/` | Board config Bruce untuk ESP32 klasik tanpa layar |
 | `firmware/BRUCE_REF` | Commit Bruce yang di-build |
 | `.github/workflows/` | CI: build APK dan firmware, rilis otomatis saat push tag `v*` |
@@ -37,6 +43,11 @@ Build APK lokal (butuh Android SDK):
 ```bash
 cd android && ./gradlew assembleDebug
 ```
+
+### Windows desktop
+
+- Download dari GitHub Release terbaru: `BruceRemote-windows-portable.zip` (portable, tinggal extract & jalanin `BruceRemote.exe` — JRE udah bundled), atau `BruceRemote-setup.msi` kalau ada (installer).
+- Build lokal (butuh JDK 17): `cd android && ./gradlew :desktop:packageMsi` (installer) atau `:desktop:runDistributable` (jalanin langsung). Windows: pastiin driver **CP210x VCP** keinstal (Win10/11 biasanya auto).
 
 ## Pin default (ESP32 headless)
 

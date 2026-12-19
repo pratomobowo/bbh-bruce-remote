@@ -1,0 +1,77 @@
+name: Desktop app (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: [android/**, .github/workflows/desktop.yml, VERSION]
+  pull_request:
+    paths: [android/**, .github/workflows/desktop.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests (core + desktop)
+        run: .\gradlew.bat --no-daemon :core:test :desktop:test
+
+      - name: Build app image
+        run: .\gradlew.bat --no-daemon :desktop:createDistributable
+
+      - name: Package portable zip
+        run: |
+          New-Item -ItemType Directory -Force -Path ..\out | Out-Null
+          Compress-Archive -Path desktop\build\compose\binaries\main\app\BruceRemote -DestinationPath ..\out\BruceRemote-windows-portable.zip -Force
+
+      # jpackage needs the WiX Toolset for an MSI; install it best-effort and don't fail the job if the
+      # MSI can't be built — the portable zip is always produced above.
+      - name: Install WiX
+        continue-on-error: true
+        run: choco install wixtoolset --version=3.14.1 -y --no-progress
+
+      - name: Build MSI
+        continue-on-error: true
+        run: |
+          .\gradlew.bat --no-daemon :desktop:packageMsi
+          $msi = Get-ChildItem -Path desktop\build\compose\binaries\main\msi\*.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) { Copy-Item $msi.FullName ..\out\BruceRemote-setup.msi }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BruceRemote-desktop
+          path: out/*
+          if-no-files-found: error
+
+      - name: Release version
+        id: ver
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          $tag = "v" + (Get-Content ..\VERSION -Raw).Trim()
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Attach to release
+        if: steps.ver.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Bruce Remote ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          # Glob so the MSI is attached only when WiX produced it; the portable zip is always present.
+          files: out/*
