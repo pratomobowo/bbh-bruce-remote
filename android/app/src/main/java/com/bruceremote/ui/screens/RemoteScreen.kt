@@ -87,6 +87,7 @@ import com.bruceremote.ui.components.NeonButton
 import com.bruceremote.ui.components.NeonChip
 import com.bruceremote.ui.components.NeonProgress
 import com.bruceremote.ui.components.rememberChamfer
+import com.bruceremote.bruce.BleBeacon
 import com.bruceremote.bruce.BleDevice
 import com.bruceremote.bruce.BleHid
 import com.bruceremote.bruce.BleScanState
@@ -116,6 +117,10 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
     val screenTextVersion by vm.screenTextVersion.collectAsStateWithLifecycle()
     val mediaButtons = remember(menu) { menu?.let { BleHid.mediaButtons(it.options) } }
     val isPresenter = remember(screenTextVersion) { BleHid.isPresenter(vm.screenText.snapshot().map { it.text }) }
+    val beacon = remember(screenTextVersion) {
+        val rows = vm.screenText.snapshot().map { it.text }
+        if (BleBeacon.isBeacon(rows)) BleBeacon.parse(rows) else null
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             fault?.let {
@@ -140,6 +145,10 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
             }
             if (isPresenter) {
                 PresenterPanel(onPrev = { vm.nav("prev") }, onSel = { vm.nav("sel") }, onNext = { vm.nav("next") })
+                Spacer(Modifier.height(10.dp))
+            }
+            beacon?.let {
+                BeaconPanel(it, onStop = { vm.nav("esc") })
                 Spacer(Modifier.height(10.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -305,6 +314,31 @@ private fun PresenterPanel(onPrev: () -> Unit, onSel: () -> Unit, onNext: () -> 
             Box(Modifier.weight(1f)) { PadButton("● SEL", Cyber.Cyan, onClick = onSel, fill = true) }
             Box(Modifier.weight(1f)) { PadButton("NEXT ▶", Cyber.Violet, onClick = onNext, fill = true) }
         }
+    }
+}
+
+/**
+ * Native status view of Bruce's iBeacon broadcast: shows the fixed proximity UUID it's transmitting and
+ * a STOP that stands in for the device's "press any key" (nav esc breaks the firmware's advertise loop).
+ */
+@Composable
+private fun BeaconPanel(state: BleBeacon.BeaconState, onStop: () -> Unit) {
+    CyberPanel(
+        Modifier.fillMaxWidth(),
+        title = "iBEACON",
+        accent = Cyber.Amber,
+        trailing = { Text("● TRANSMIT", style = CyberType.Label, color = Cyber.Amber) },
+    ) {
+        Text("Broadcast beacon proximity fixed dari Bruce.", style = CyberType.Tiny, color = Cyber.TextDim)
+        Spacer(Modifier.height(8.dp))
+        Text("UUID", style = CyberType.Label, color = Cyber.TextFaint)
+        Text(
+            state.uuid ?: "memulai...",
+            style = CyberType.Small, color = Cyber.Text,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(12.dp))
+        PadButton("■ STOP", Cyber.Red, onClick = onStop, fill = true)
     }
 }
 
