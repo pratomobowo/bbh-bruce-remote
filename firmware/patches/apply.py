@@ -161,3 +161,34 @@ edit("src/core/utils.cpp",
      '    response += "}";')
 
 print("[patch] keyboard patches applied")
+
+# --- Patch 3: report features accurately + RAM tracing ---------------------------------
+# loopOptions() runs the chosen option *inside* its own loop, so while a feature runs the menu
+# that launched it still counts as "visible". Features that draw their own lists (e.g. BLE Spam)
+# then looked to the app like the parent menu, with stale entries the user could tap. Clear the
+# flag when a feature takes over; the next menu redraw sets it again.
+#
+# A selection sent while a feature ran used to stay queued and fire as soon as the user went
+# back to the menu (a "random jump"). Bruce's own wifite/rf_scan already drop it; do the same
+# for every feature.
+#
+# RAM_LOG prints a [RAMLOG] line (Bruce's platformio.ini enables ENABLE_RAM_LOGGING for every
+# build): heap and the largest DMA block, which BLE needs 48 KB of on boards without PSRAM.
+# Logging it at each feature start shows how much is left when BLE is opened.
+
+edit("src/core/display.cpp",
+     '#include "display.h"\n',
+     '#include "display.h"\n#include "core/ram_profile.h"\n')
+
+edit("src/core/display.cpp",
+     '            Serial.println("Selected: " + String(options[chosen].label));\n'
+     '            options[chosen].operation();\n'
+     '            break;\n',
+     '            Serial.println("Selected: " + String(options[chosen].label));\n'
+     '            menuActive = false; // the feature (or its own list) owns the screen now\n'
+     '            RAM_LOG("feature-start");\n'
+     '            options[chosen].operation();\n'
+     '            forceMenuOption = -1; // drop a selection sent while the feature ran\n'
+     '            break;\n')
+
+print("[patch] feature-state patches applied")

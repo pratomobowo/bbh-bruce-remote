@@ -19,6 +19,7 @@ import com.bruceremote.bruce.BruceStreamParser
 import com.bruceremote.bruce.DeviceFault
 import com.bruceremote.bruce.DrawOp
 import com.bruceremote.bruce.LineKind
+import com.bruceremote.bruce.RamLog
 import com.bruceremote.bruce.ScreenRenderer
 import com.bruceremote.bruce.ScreenText
 import com.bruceremote.esp.ChipInfo
@@ -80,6 +81,8 @@ data class Settings(
     val mirror: Boolean = true,
     val autoRefresh: Boolean = true,
     val hideNoise: Boolean = true,
+    // Show only what works with the ESP32's own radios (WiFi + BLE) in the main menu.
+    val wifiBleOnly: Boolean = true,
     val flashBaud: Int = 460800,
     val verify: Boolean = true,
     val allowChipMismatch: Boolean = false,
@@ -122,6 +125,12 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     // Set when the ESP32's own boot/panic output shows it restarted by itself (brownout, crash...).
     private val _fault = MutableStateFlow<DeviceFault?>(null)
     val fault: StateFlow<DeviceFault?> = _fault.asStateFlow()
+
+    // Latest [RAMLOG] sample, and whether Bruce just refused to start BLE for lack of RAM.
+    private val _ram = MutableStateFlow<RamLog.Sample?>(null)
+    val ram: StateFlow<RamLog.Sample?> = _ram.asStateFlow()
+    private val _bleLowRam = MutableStateFlow(false)
+    val bleLowRam: StateFlow<Boolean> = _bleLowRam.asStateFlow()
 
     private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
     val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
@@ -242,6 +251,8 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _menu.value = null
         _screenLive.value = false
         _fault.value = null
+        _ram.value = null
+        _bleLowRam.value = false
         reason?.let { toast(it); system(it) }
         refreshDevices()
     }
@@ -274,6 +285,8 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             DeviceFault.fromLine(line)?.let { f ->
                 if (_fault.value != f) _fault.value = f
             }
+            RamLog.parse(line)?.let { _ram.value = it }
+            if (RamLog.isBleLowRam(line)) _bleLowRam.value = true
             BruceMenu.extract(line)?.let { json ->
                 BruceMenu.parse(json)?.let { m ->
                     _menu.value = m
@@ -418,6 +431,10 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _fault.value = null
     }
 
+    fun dismissBleLowRam() {
+        _bleLowRam.value = false
+    }
+
     // Bruce's on-screen keyboard is open: hand it a whole string at once instead of nudging keys.
     // The firmware intercepts "kb send"/"kb cancel" before the CLI, so these never hit backToMenu.
     fun sendKeyboardText(text: String, masked: Boolean) {
@@ -476,6 +493,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("mirror", s.mirror)
             .putBoolean("autoRefresh", s.autoRefresh)
             .putBoolean("hideNoise", s.hideNoise)
+            .putBoolean("wifiBleOnly", s.wifiBleOnly)
             .putInt("flashBaud", s.flashBaud)
             .putBoolean("verify", s.verify)
             .putBoolean("allowChipMismatch", s.allowChipMismatch)
@@ -490,6 +508,7 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             mirror = prefs.getBoolean("mirror", d.mirror),
             autoRefresh = prefs.getBoolean("autoRefresh", d.autoRefresh),
             hideNoise = prefs.getBoolean("hideNoise", d.hideNoise),
+            wifiBleOnly = prefs.getBoolean("wifiBleOnly", d.wifiBleOnly),
             flashBaud = prefs.getInt("flashBaud", d.flashBaud),
             verify = prefs.getBoolean("verify", d.verify),
             allowChipMismatch = prefs.getBoolean("allowChipMismatch", d.allowChipMismatch),

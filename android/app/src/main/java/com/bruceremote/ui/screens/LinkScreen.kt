@@ -157,6 +157,10 @@ private fun RemoteSettingsPanel(vm: BruceViewModel) {
             "Saring noise terminal", "Sembunyikan output polling & navigasi",
             s.hideNoise, { v -> vm.updateSettings { it.copy(hideNoise = v) } }, Cyber.Magenta,
         )
+        SettingRow(
+            "Mode WiFi/BLE", "Sembunyikan menu yang butuh modul tambahan (RF, IR, RFID, NRF24, GPS...)",
+            s.wifiBleOnly, { v -> vm.updateSettings { it.copy(wifiBleOnly = v) } }, Cyber.Magenta,
+        )
     }
 }
 

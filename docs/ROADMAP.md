@@ -33,3 +33,6 @@ Catatan ide yang sudah dibahas tapi belum dikerjakan. Urutan bukan prioritas.
 ## Lanjutan "full native" (stage 1)
 - Dialog native untuk info/error/sukses.
 - Perbaiki opsi submenu yang basi (submenu memakai vector lokal, `optionsJSON` membaca vector global).
+  Sejak v1.6.0, fitur yang menggambar daftarnya sendiri (mis. BLE Spam) tampil sebagai "fitur aktif"
+  di app, jadi daftar basi tidak bisa diketuk lagi. Daftar submenu biasa yang memakai vector lokal
+  masih perlu dikirim ke app.

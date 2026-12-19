@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -75,6 +75,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bruceremote.BruceViewModel
 import com.bruceremote.LinkStatus
 import com.bruceremote.bruce.BruceMenu
+import com.bruceremote.bruce.MenuFilter
+import com.bruceremote.bruce.RamLog
 import com.bruceremote.ui.components.CyberPanel
 import com.bruceremote.ui.components.DPad
 import com.bruceremote.ui.components.NeonButton
@@ -101,6 +103,8 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
     val unresponsive by vm.unresponsive.collectAsStateWithLifecycle()
     val fault by vm.fault.collectAsStateWithLifecycle()
     val menu by vm.menu.collectAsStateWithLifecycle()
+    val bleLowRam by vm.bleLowRam.collectAsStateWithLifecycle()
+    val ram by vm.ram.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             fault?.let {
@@ -109,6 +113,10 @@ fun RemoteScreen(vm: BruceViewModel, wide: Boolean, onOpenLink: () -> Unit) {
             }
             if (unresponsive) {
                 UnresponsiveBanner()
+                Spacer(Modifier.height(10.dp))
+            }
+            if (bleLowRam) {
+                BleLowRamBanner(ram, onDismiss = vm::dismissBleLowRam)
                 Spacer(Modifier.height(10.dp))
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -233,6 +241,32 @@ private fun FaultBanner(title: String, hint: String, onDismiss: () -> Unit) {
     ) {
         Text(title, style = CyberType.BodyBold, color = Cyber.Red)
         Text(hint, style = CyberType.Small, color = Cyber.TextDim)
+        Text("Ketuk untuk tutup", style = CyberType.Small, color = Cyber.TextFaint)
+    }
+}
+
+/** Bruce refused to start BLE because WiFi left too little contiguous DMA memory. */
+@Composable
+private fun BleLowRamBanner(ram: RamLog.Sample?, onDismiss: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(rememberChamfer(8.dp))
+            .background(Cyber.Amber.copy(alpha = 0.10f))
+            .border(1.dp, Cyber.Amber.copy(alpha = 0.7f), rememberChamfer(8.dp))
+            .clickable(onClick = onDismiss)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("RAM ESP ga cukup buat nyalain BLE", style = CyberType.BodyBold, color = Cyber.Amber)
+        val detail = ram?.let {
+            "Blok RAM terbesar ${it.dmaLargest / 1024} KB, BLE butuh ${RamLog.BLE_MIN_DMA / 1024} KB. "
+        } ?: ""
+        Text(
+            detail + "Biasanya karena WiFi udah dipakai duluan. Cabut-colok ESP, lalu buka BLE " +
+                "sebelum fitur WiFi.",
+            style = CyberType.Small, color = Cyber.TextDim,
+        )
         Text("Ketuk untuk tutup", style = CyberType.Small, color = Cyber.TextFaint)
     }
 }
@@ -475,7 +509,13 @@ private fun MenuPanel(vm: BruceViewModel, modifier: Modifier, onExpandMirror: ((
         } else if (m.inFeature) {
             RunningFeatureState(vm)
         } else {
-            MenuList(m, onChoose = vm::choose)
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            MenuList(
+                m,
+                entries = MenuFilter.visible(m, settings.wifiBleOnly),
+                onChoose = vm::choose,
+                onShowAll = { vm.updateSettings { it.copy(wifiBleOnly = false) } },
+            )
         }
     }
 }
@@ -521,8 +561,17 @@ private fun RunningFeatureState(vm: BruceViewModel) {
                 style = CyberType.Small, color = Cyber.TextDim,
             )
         }
+        val ram by vm.ram.collectAsStateWithLifecycle()
+        ram?.let { r ->
+            Text(
+                "RAM: blok terbesar ${r.dmaLargest / 1024} KB · BLE butuh ${RamLog.BLE_MIN_DMA / 1024} KB",
+                style = CyberType.Small,
+                color = if (r.bleFits) Cyber.Lime else Cyber.Amber,
+            )
+        }
         Text(
-            "Pakai D-pad untuk navigasi di dalam fitur, atau BACK untuk keluar.",
+            "Di dalam fitur, pindah pilihan pakai ◀ ▶ (kebanyakan fitur Bruce ga baca ▲ ▼). " +
+                "OK buat pilih, BACK buat keluar.",
             style = CyberType.Small, color = Cyber.TextFaint,
         )
     }
@@ -539,15 +588,34 @@ private fun screenColor(argb: Int): Color {
 }
 
 @Composable
-private fun MenuList(menu: BruceMenu, onChoose: (Int) -> Unit) {
+private fun MenuList(
+    menu: BruceMenu,
+    entries: List<MenuFilter.Entry>,
+    onChoose: (Int) -> Unit,
+    onShowAll: () -> Unit,
+) {
     val state = rememberLazyListState()
-    LaunchedEffect(menu.active, menu.options.size) {
-        val target = (menu.active - 2).coerceAtLeast(0)
-        if (target < menu.options.size) state.animateScrollToItem(target)
+    val hidden = menu.options.size - entries.size
+    // Scroll by position in the visible list; entries keep their Bruce index for selection.
+    val activePos = entries.indexOfFirst { it.index == menu.active }
+    LaunchedEffect(menu.active, entries.size) {
+        if (activePos >= 0) state.animateScrollToItem((activePos - 2).coerceAtLeast(0))
     }
     LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        itemsIndexed(menu.options, key = { i, label -> "$i:$label" }) { i, label ->
-            MenuRow(i, label, i == menu.active) { onChoose(i) }
+        items(entries, key = { "${it.index}:${it.label}" }) { e ->
+            MenuRow(e.index, e.label, e.index == menu.active) { onChoose(e.index) }
+        }
+        if (hidden > 0) {
+            item(key = "hidden") {
+                Text(
+                    "$hidden menu modul disembunyikan (Mode WiFi/BLE) · ketuk untuk tampilkan",
+                    style = CyberType.Small, color = Cyber.TextFaint,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onShowAll)
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                )
+            }
         }
     }
 }

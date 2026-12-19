@@ -133,7 +133,7 @@ object BruceLines {
         line.startsWith("ERR") -> LineKind.ERROR
         line.startsWith("WARN") -> LineKind.WARN
         line.startsWith("SUCCESS") -> LineKind.SUCCESS
-        line.startsWith("INFO") || line.startsWith("MESSAGE") -> LineKind.INFO
+        line.startsWith("INFO") || line.startsWith("MESSAGE") || line.startsWith("[RAMLOG]") -> LineKind.INFO
         line.startsWith("COMMAND:") -> LineKind.COMMAND
         else -> LineKind.NORMAL
     }
