@@ -30,7 +30,9 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          ./gradlew --no-daemon testDebugUnitTest -PfirmwareRepo=${{ github.repository }} 2>&1 | tee ../gradle.log
+          # :core holds the shared pure-Kotlin logic (flasher protocol + parsers); its tests are a plain
+          # JVM `test` task, not the Android `testDebugUnitTest`, so run both.
+          ./gradlew --no-daemon :core:test testDebugUnitTest -PfirmwareRepo=${{ github.repository }} 2>&1 | tee ../gradle.log
 
       - name: Build APK
         run: |
@@ -44,7 +46,7 @@ jobs:
           msg=$(grep -E "^e: |error:|FAILED|AssertionError|Exception|expected:|What went wrong|^> " ../gradle.log \
             | grep -v "^> Task" | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=Gradle::${msg}"
-          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+          for f in app/build/test-results/testDebugUnitTest/*.xml core/build/test-results/test/*.xml; do
             [ -f "$f" ] || continue
             fails=$(grep -A3 "<failure" "$f" | head -20 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             [ -n "$fails" ] && echo "::error title=$(basename $f)::${fails}"

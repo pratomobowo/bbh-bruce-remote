@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "BruceRemote"
-include(":app", ":usbserial")
+include(":app", ":usbserial", ":core", ":desktop")
