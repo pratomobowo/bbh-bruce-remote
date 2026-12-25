@@ -133,6 +133,9 @@ CI bikin semuanya otomatis: push ke `main` dengan bump `VERSION` → Release ber
 
 ---
 
+> 📡 **Spec protokol serial (kanonik)**: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — mirror dari
+> firmware [`bbh-wifi-shark`](https://github.com/pratomobowo/bbh-wifi-shark). Ubah protokol =
+> update spec dua repo di PR yang sama.
 ## ▓▓ PINOUT (ESP32 headless, default)
 
 | Fungsi | Pin | | Fungsi | Pin |
