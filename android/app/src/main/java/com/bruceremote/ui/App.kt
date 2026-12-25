@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -58,12 +59,14 @@ import com.bruceremote.ui.screens.FlashScreen
 import com.bruceremote.ui.screens.LinkScreen
 import com.bruceremote.ui.screens.RemoteScreen
 import com.bruceremote.ui.screens.TerminalScreen
+import com.bruceremote.ui.screens.ToolsScreen
 import com.bruceremote.ui.theme.Cyber
 import com.bruceremote.ui.theme.CyberType
 
 enum class Tab(val label: String, val icon: ImageVector) {
     LINK("Link", Icons.Filled.Settings),
     REMOTE("Remote", Icons.Filled.Home),
+    TOOLS("Tools", Icons.Filled.Construction),
     FLASH("Flash", Icons.Filled.Build),
     TERMINAL("Term", Icons.AutoMirrored.Filled.List),
 }
@@ -88,6 +91,7 @@ fun BruceApp(vm: BruceViewModel) {
                     when (t) {
                         Tab.LINK -> LinkScreen(vm, wide)
                         Tab.REMOTE -> RemoteScreen(vm, wide, onOpenLink = { tab = Tab.LINK })
+                        Tab.TOOLS -> ToolsScreen(vm, wide)
                         Tab.FLASH -> FlashScreen(vm, wide)
                         Tab.TERMINAL -> TerminalScreen(vm)
                     }

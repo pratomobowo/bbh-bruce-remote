@@ -19,8 +19,23 @@ import com.bruceremote.bruce.BruceStreamParser
 import com.bruceremote.bruce.DeviceFault
 import com.bruceremote.bruce.DrawOp
 import com.bruceremote.bruce.LineKind
+import com.bruceremote.bruce.BbhFeeds
 import com.bruceremote.bruce.BleScan
 import com.bruceremote.bruce.BleScanState
+import com.bruceremote.bruce.CaptureFeed
+import com.bruceremote.bruce.CaptureState
+import com.bruceremote.bruce.JamFeed
+import com.bruceremote.bruce.JamState
+import com.bruceremote.bruce.JournalFeed
+import com.bruceremote.bruce.JournalState
+import com.bruceremote.bruce.KarmaFeed
+import com.bruceremote.bruce.KarmaState
+import com.bruceremote.bruce.ProfileFeed
+import com.bruceremote.bruce.ProfileState
+import com.bruceremote.bruce.SentryFeed
+import com.bruceremote.bruce.SentryState
+import com.bruceremote.bruce.WidsFeed
+import com.bruceremote.bruce.WidsState
 import com.bruceremote.bruce.RamLog
 import com.bruceremote.bruce.ScreenRenderer
 import com.bruceremote.bruce.ScreenText
@@ -139,6 +154,22 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
     val bleLowRam: StateFlow<Boolean> = _bleLowRam.asStateFlow()
     private val _bleScan = MutableStateFlow<BleScanState?>(null)
     val bleScan: StateFlow<BleScanState?> = _bleScan.asStateFlow()
+
+    // BBH Tools feeds (PROTOCOL v1.4/v1.5) — folded like BleScan in startStreaming().
+    private val _wids = MutableStateFlow(WidsState())
+    val wids: StateFlow<WidsState> = _wids.asStateFlow()
+    private val _jam = MutableStateFlow(JamState())
+    val jam: StateFlow<JamState> = _jam.asStateFlow()
+    private val _capture = MutableStateFlow(CaptureState())
+    val capture: StateFlow<CaptureState> = _capture.asStateFlow()
+    private val _sentry = MutableStateFlow(SentryState())
+    val sentry: StateFlow<SentryState> = _sentry.asStateFlow()
+    private val _profile = MutableStateFlow(ProfileState())
+    val profile: StateFlow<ProfileState> = _profile.asStateFlow()
+    private val _karma = MutableStateFlow(KarmaState())
+    val karma: StateFlow<KarmaState> = _karma.asStateFlow()
+    private val _journal = MutableStateFlow(JournalState())
+    val journal: StateFlow<JournalState> = _journal.asStateFlow()
 
     private val _terminal = MutableStateFlow<List<TermLine>>(emptyList())
     val terminal: StateFlow<List<TermLine>> = _terminal.asStateFlow()
@@ -262,6 +293,13 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
         _ram.value = null
         _bleLowRam.value = false
         _bleScan.value = null
+        _wids.value = WidsState()
+        _jam.value = JamState()
+        _capture.value = CaptureState()
+        _sentry.value = SentryState()
+        _profile.value = ProfileState()
+        _karma.value = KarmaState()
+        _journal.value = JournalState()
         reason?.let { toast(it); system(it) }
         refreshDevices()
     }
@@ -296,7 +334,17 @@ class BruceViewModel(app: Application) : AndroidViewModel(app) {
             }
             RamLog.parse(line)?.let { _ram.value = it }
             if (RamLog.isBleLowRam(line)) _bleLowRam.value = true
+            _journal.value = JournalFeed.fold(_journal.value, line)!! // ungated: collects raw markdown between JOURNAL markers
             if (BleScan.isFeedLine(line)) { _bleScan.value = BleScan.fold(_bleScan.value, line); continue }
+            if (BbhFeeds.isFeedLine(line)) {
+                _wids.value = WidsFeed.fold(_wids.value, line)!!
+                _jam.value = JamFeed.fold(_jam.value, line)!!
+                _capture.value = CaptureFeed.fold(_capture.value, line)!!
+                _sentry.value = SentryFeed.fold(_sentry.value, line)!!
+                _profile.value = ProfileFeed.fold(_profile.value, line)!!
+                _karma.value = KarmaFeed.fold(_karma.value, line)!!
+                continue
+            }
             BruceMenu.extract(line)?.let { json ->
                 BruceMenu.parse(json)?.let { m ->
                     _menu.value = m
