@@ -1,7 +1,7 @@
 # Bruce ESP32 headless
 
-> **Source of truth firmware sekarang: [`pratomobowo/bbh-wifi-shark`](https://github.com/pratomobowo/bbh-wifi-shark)**
-> (fork Bruce 1.17, WiFi-first, board `wifi-shark`). Overlay `esp32-headless` di bawah ini =
+> **Source of truth firmware sekarang: [`pratomobowo/bbh-hck`](https://github.com/pratomobowo/bbh-hck)**
+> (fork Bruce 1.17, WiFi-first, board `hck`). Overlay `esp32-headless` di bawah ini =
 > jalur legacy; protokol serial dua sisi terdokumentasi di [`docs/PROTOCOL.md`](../docs/PROTOCOL.md).
 
 `boards/esp32-headless/` is copied into a checkout of [Bruce](https://github.com/pr3y/Bruce)
