@@ -70,7 +70,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: Bruce Remote ${{ steps.ver.outputs.tag }}
+          name: BBH Wifi Shark ${{ steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
           make_latest: true
           # Glob so the MSI is attached only when WiX produced it; the portable zip is always present.
