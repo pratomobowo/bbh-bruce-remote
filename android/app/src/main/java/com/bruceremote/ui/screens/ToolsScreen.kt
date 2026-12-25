@@ -128,9 +128,12 @@ fun ToolsScreen(vm: BruceViewModel, wide: Boolean) {
                         if (e.type != "ap") add(e.type)
                     }
                     if (flags.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            flags.forEach { NeonChip(it, if (it == "known") Cyber.Lime else Cyber.Violet) }
-                        }
+                        Row(
+                        Modifier.padding(start = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        flags.forEach { NeonChip(it, if (it == "known") Cyber.Lime else Cyber.Violet) }
+                    }
                     }
                 }
                 if (wids.entries.size > 12) {
@@ -216,7 +219,7 @@ fun ToolsScreen(vm: BruceViewModel, wide: Boolean) {
 
         // ================= F6: Sentry =================
         CyberPanel(
-            accent = Cyber.Cyan,
+            accent = Cyber.Amber,
             title = "Sentry — channel census",
             trailing = {
                 if (sentry.done) NeonChip("DONE ${sentry.channels.size}ch", Cyber.Lime)
@@ -228,9 +231,9 @@ fun ToolsScreen(vm: BruceViewModel, wide: Boolean) {
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                NeonChip("10s", Cyber.Cyan, onClick = { vm.sendCommand("sentry 10") })
-                NeonChip("30s", Cyber.Cyan, onClick = { vm.sendCommand("sentry 30") })
-                NeonChip("60s", Cyber.Cyan, onClick = { vm.sendCommand("sentry 60") })
+                NeonChip("10s", Cyber.Amber, onClick = { vm.sendCommand("sentry 10") })
+                NeonChip("30s", Cyber.Amber, onClick = { vm.sendCommand("sentry 30") })
+                NeonChip("60s", Cyber.Amber, onClick = { vm.sendCommand("sentry 60") })
             }
             if (sentry.channels.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
@@ -243,7 +246,7 @@ fun ToolsScreen(vm: BruceViewModel, wide: Boolean) {
         // ================= F7: Karma known =================
         var karmaSsid by remember { mutableStateOf("") }
         CyberPanel(
-            accent = Cyber.Violet,
+            accent = Cyber.Red,
             title = "Karma known SSID",
             trailing = { NeonChip("${karma.known.size}", Cyber.Violet) },
         ) {
@@ -285,7 +288,7 @@ fun ToolsScreen(vm: BruceViewModel, wide: Boolean) {
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     karma.known.forEach { s ->
-                        NeonChip(s, Cyber.Violet, onClick = { vm.sendCommand("karma del $s") })
+                        NeonChip(s, Cyber.Red, onClick = { vm.sendCommand("karma del $s") })
                     }
                 }
                 Spacer(Modifier.height(6.dp))

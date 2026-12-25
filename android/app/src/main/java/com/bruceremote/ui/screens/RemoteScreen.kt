@@ -329,7 +329,7 @@ private fun BeaconPanel(state: BleBeacon.BeaconState, onStop: () -> Unit) {
         accent = Cyber.Amber,
         trailing = { Text("● TRANSMIT", style = CyberType.Label, color = Cyber.Amber) },
     ) {
-        Text("Broadcast beacon proximity fixed dari Bruce.", style = CyberType.Tiny, color = Cyber.TextDim)
+        Text("Broadcast beacon proximity fixed dari BBH HCK.", style = CyberType.Tiny, color = Cyber.TextDim)
         Spacer(Modifier.height(8.dp))
         Text("UUID", style = CyberType.Label, color = Cyber.TextFaint)
         Text(
@@ -597,7 +597,7 @@ private fun NativeScreen(vm: BruceViewModel, live: Boolean) {
     ) {
         if (rows.isEmpty()) {
             HintOverlay(
-                if (live) "Bruce di menu — lihat daftar di bawah.\nLayar teks muncul saat fitur jalan (scan, status)."
+                if (live) "BBH HCK di menu — lihat daftar di bawah.\nLayar teks muncul saat fitur jalan (scan, status)."
                 else "Tekan tombol navigasi untuk memuat layar",
             )
         } else {
@@ -704,7 +704,7 @@ private fun MenuPanel(vm: BruceViewModel, modifier: Modifier, onExpandMirror: ((
         val m = menu
         if (m == null) {
             Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
-                Text("Menunggu data menu dari Bruce...", style = CyberType.Small, color = Cyber.TextDim)
+                Text("Menunggu data menu dari BBH HCK...", style = CyberType.Small, color = Cyber.TextDim)
                 Spacer(Modifier.height(10.dp))
                 NeonProgress(0f, indeterminate = true, color = Cyber.Magenta)
             }
@@ -758,7 +758,7 @@ private fun RunningFeatureState(vm: BruceViewModel) {
             }
         } else {
             Text(
-                if (settings.mirror) "Bruce sedang menjalankan fitur. Status layar akan muncul di sini."
+                if (settings.mirror) "BBH HCK sedang menjalankan fitur. Status layar akan muncul di sini."
                 else "Nyalakan \"Layar Bruce\" di atas untuk melihat status fitur yang sedang jalan.",
                 style = CyberType.Small, color = Cyber.TextDim,
             )

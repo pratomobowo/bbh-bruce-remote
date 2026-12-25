@@ -17,7 +17,7 @@ import java.io.File
 fun main() = application {
     val controller = remember { FlashController() }
     val state = rememberWindowState(size = DpSize(760.dp, 820.dp))
-    Window(onCloseRequest = ::exitApplication, state = state, title = "Bruce Remote — Desktop") {
+    Window(onCloseRequest = ::exitApplication, state = state, title = "BBH Wifi Shark — Desktop") {
         MaterialTheme(colorScheme = darkColorScheme(primary = Cyber.Cyan, background = Cyber.Bg, surface = Cyber.Surface)) {
             FlashApp(controller, onBrowse = ::pickBinFile)
         }

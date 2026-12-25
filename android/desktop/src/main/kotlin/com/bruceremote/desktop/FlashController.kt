@@ -177,7 +177,7 @@ class FlashController(
                     stage(FlashStage.REBOOT)
                     loader.hardReset()
                 }
-                logLine("Selesai! Bruce sedang booting...", LineKind.SUCCESS)
+                logLine("Selesai! BBH HCK sedang booting...", LineKind.SUCCESS)
                 _flash.update { it.copy(running = false, resultOk = true, resultMessage = "Flash berhasil") }
             } catch (e: FlashCancelled) {
                 logLine("Dibatalkan", LineKind.WARN)

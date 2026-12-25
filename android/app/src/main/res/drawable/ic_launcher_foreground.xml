@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- BBH HCK / BBH Wifi Shark: shark fin + rising signal bars (same language
+     as the on-device BbhToolsMenu icon). Adaptive-safe: content inside the
+     ~66dp center safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- hex frame -->
+    <!-- shark fin -->
     <path
-        android:pathData="M54,24 L80,39 L80,69 L54,84 L28,69 L28,39 Z"
-        android:strokeWidth="3"
-        android:strokeColor="#FF00F0FF"
-        android:fillColor="#00000000" />
-    <!-- bolt -->
+        android:fillColor="#00F0FF"
+        android:pathData="M26,72 L66,72 L42,38 Z" />
+    <!-- rising signal bars -->
     <path
-        android:pathData="M58,32 L40,58 L52,58 L48,76 L68,48 L56,48 Z"
-        android:fillColor="#FFFF2BD6" />
+        android:fillColor="#3DFF8C"
+        android:pathData="M69,64 h4 v8 h-4 z" />
+    <path
+        android:fillColor="#FF2BD6"
+        android:pathData="M76,54 h4 v18 h-4 z" />
+    <path
+        android:fillColor="#00F0FF"
+        android:pathData="M83,44 h4 v28 h-4 z" />
 </vector>

@@ -107,7 +107,7 @@ fun FlashApp(controller: FlashController, onBrowse: () -> File?) {
                         Text(localFile?.name ?: "belum ada file", style = CyberType.Small, color = Cyber.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    Text("Bruce headless (patched) dari GitHub Release terbaru.", style = CyberType.Tiny, color = Cyber.TextDim)
+                    Text("BBH HCK headless dari GitHub Release terbaru.", style = CyberType.Tiny, color = Cyber.TextDim)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

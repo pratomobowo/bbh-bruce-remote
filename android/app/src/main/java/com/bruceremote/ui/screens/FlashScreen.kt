@@ -137,7 +137,7 @@ private fun FirmwarePanel(vm: BruceViewModel) {
     }
     CyberPanel(Modifier.fillMaxWidth(), title = "Firmware", accent = Cyber.Magenta) {
         SourceCard(
-            title = "Bruce Headless · rilis terbaru",
+            title = "BBH HCK · rilis terbaru",
             subtitle = settings.firmwareUrl.removePrefix("https://"),
             selected = choice is FirmwareChoice.Release,
             enabled = !flash.running,

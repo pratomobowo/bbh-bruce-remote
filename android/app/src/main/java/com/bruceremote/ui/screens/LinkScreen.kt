@@ -146,7 +146,7 @@ private fun RemoteSettingsPanel(vm: BruceViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     CyberPanel(Modifier.fillMaxWidth(), title = "Remote", accent = Cyber.Magenta) {
         SettingRow(
-            "Screen mirror", "Gambar ulang layar Bruce di app (display start)",
+            "Screen mirror", "Gambar ulang layar BBH HCK di app (display start)",
             s.mirror, { vm.setMirror(it) }, Cyber.Magenta,
         )
         SettingRow(
