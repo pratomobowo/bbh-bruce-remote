@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val firmwareRepo: String = (findProperty("firmwareRepo") as String?) ?: "pratomobowo/bbh-bruce-remote"
+val firmwareRepo: String = (findProperty("firmwareRepo") as String?) ?: "pratomobowo/bbh-hck"
 
 android {
     namespace = "com.bruceremote"

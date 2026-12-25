@@ -7,7 +7,7 @@ Catatan ide yang sudah dibahas tapi belum dikerjakan. Urutan bukan prioritas.
 - Bruce sudah punya env resmi headless `seeedstudio-xiao-esp32s3` (USE_DUMMY_TFT, BOARD_HAS_PSRAM,
   USB CDC on boot, USB_as_HID untuk BadUSB). Pin default: I2C D4/D5, UART D6/D7, SPI D8/D9/D10.
 - Yang perlu dikerjakan:
-  1. Firmware CI: build target XIAO S3 + jalankan `firmware/patches/apply.py` (menu_visible, keyboard).
+  1. Firmware CI: build target XIAO S3 — udah jalan di repo `bbh-hck` (env `hck-xiao`).
   2. Flasher app: support ESP32-S3 (deteksi chip, bootloader di offset 0x0, reset lewat USB-Serial/JTAG).
      Flash pertama mungkin lebih aman lewat Bruce Web Flasher dari PC.
   3. Remote: USB-Serial/JTAG (VID 0x303A PID 0x1001) sudah dikenali app; tinggal dites.

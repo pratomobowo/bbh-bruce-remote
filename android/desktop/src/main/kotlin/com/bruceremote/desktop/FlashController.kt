@@ -70,7 +70,7 @@ class FlashController(
     val log: StateFlow<List<FlashLine>> = _log.asStateFlow()
 
     val firmwareUrl: String
-        get() = "https://github.com/$firmwareRepo/releases/latest/download/Bruce-esp32-headless.bin"
+        get() = "https://github.com/$firmwareRepo/releases/latest/download/Bruce-hck.bin"
 
     fun refreshPorts() {
         _ports.value = runCatching { link.listPorts() }.getOrDefault(emptyList())
@@ -229,7 +229,7 @@ class FlashController(
     }
 
     companion object {
-        const val DEFAULT_FIRMWARE_REPO = "pratomobowo/bbh-bruce-remote"
+        const val DEFAULT_FIRMWARE_REPO = "pratomobowo/bbh-hck"
         const val FLASH_SIZE = 4 * 1024 * 1024
         const val AUTO_CONNECT_ROUNDS = 2
         const val MANUAL_WAIT_MS = 45_000L

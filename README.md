@@ -19,7 +19,7 @@
 [![Release](https://img.shields.io/github/v/release/pratomobowo/bbh-bruce-remote?style=flat-square&color=00F0FF&labelColor=05070B&label=latest)](https://github.com/pratomobowo/bbh-bruce-remote/releases/latest)
 [![Android CI](https://img.shields.io/github/actions/workflow/status/pratomobowo/bbh-bruce-remote/android.yml?style=flat-square&labelColor=05070B&label=android)](../../actions/workflows/android.yml)
 [![Desktop CI](https://img.shields.io/github/actions/workflow/status/pratomobowo/bbh-bruce-remote/desktop.yml?style=flat-square&labelColor=05070B&label=windows)](../../actions/workflows/desktop.yml)
-[![Firmware CI](https://img.shields.io/github/actions/workflow/status/pratomobowo/bbh-bruce-remote/firmware.yml?style=flat-square&labelColor=05070B&label=firmware)](../../actions/workflows/firmware.yml)
+[![Firmware CI](https://img.shields.io/github/actions/workflow/status/pratomobowo/bbh-hck/firmware.yml?style=flat-square&labelColor=05070B&label=firmware)](https://github.com/pratomobowo/bbh-hck/actions/workflows/firmware.yml)
 
 </div>
 
@@ -33,7 +33,7 @@
    └───────────────┘            CP2102 USB·UART        → driven over serial
 ```
 
-> **TL;DR** — ESP32 lu gak punya layar/tombol. Repo ini dua "remote" buat nyetirnya lewat USB: **app Android** (USB-OTG) dan **app Windows desktop** (COM port). Dua-duanya bisa **nge-flash** firmware Bruce yang udah di-patch headless, dan **remote-control** semua menunya. Otak flasher + parser-nya **satu kode** (`:core`), dipake bareng dua platform.
+> **TL;DR** — ESP32 lu gak punya layar/tombol. Repo ini dua "remote" buat nyetirnya lewat USB: **app Android** (USB-OTG) dan **app Windows desktop** (COM port). Dua-duanya bisa **nge-flash** firmware headless [`bbh-hck`](https://github.com/pratomobowo/bbh-hck) (fork Bruce WiFi-first), dan **remote-control** semua menunya. Otak flasher + parser-nya **satu kode** (`:core`), dipake bareng dua platform.
 
 ---
 
@@ -41,8 +41,7 @@
 
 Semua ini berdiri di atas **[Bruce](https://github.com/pr3y/Bruce)** (by pr3y, GPL) — firmware pentest ESP32 serba-bisa. Yang repo ini lakuin:
 
-- **Gak nge-fork sembarangan.** CI nge-checkout commit Bruce yang **dipin** (`firmware/BRUCE_REF`), terus nerapin patch via `firmware/patches/apply.py`.
-- **Patch-nya minimal & terbaca** — bikin Bruce jalan **headless** (tanpa layar/tombol) dan "ngomong" terstruktur ke app lewat UART: menu JSON, state feature, trace RAM, dan feed `BLESCAN`. Baud serial di-naikin ke `460800` biar mirror layar gak lag.
+- **Firmware-nya fork penuh: [`pratomobowo/bbh-hck`](https://github.com/pratomobowo/bbh-hck)** — fork Bruce 1.17 yang di-strip WiFi-first (board `hck`), headless, dan "ngomong" terstruktur ke app lewat UART: menu JSON, state feature, trace RAM, dan feed `BLESCAN`. Baud serial `460800` biar mirror layar gak lag. Repo ini = remote-nya aja (app Android + desktop), firmware dibangun di CI repo `bbh-hck`.
 - **App-nya orisinil** — Android + desktop ditulis dari nol (Kotlin/Compose), bukan turunan Bruce.
 
 > Bruce = firmware-nya (device). Repo ini = remote-nya (controller). Keduanya nyambung lewat **protokol serial**.
@@ -57,8 +56,8 @@ Semua ini berdiri di atas **[Bruce](https://github.com/pr3y/Bruce)** (by pr3y, G
 | **`android/desktop/`** | App Windows desktop — flash via COM port | Compose Desktop · jSerialComm |
 | **`android/core/`** | 🧠 Otak bersama: protokol flasher (`EspLoader`/`Slip`/`RxQueue`) + semua parser Bruce | Pure Kotlin · 85 unit test |
 | **`android/usbserial/`** | Driver USB-serial Android (vendored) | Java |
-| **`firmware/`** | Board config ESP32 headless + patch set + `BRUCE_REF` | PlatformIO · Python |
-| **`.github/workflows/`** | CI: build APK, installer Windows, firmware — auto-rilis | GitHub Actions |
+| **[`bbh-hck`](https://github.com/pratomobowo/bbh-hck)** | 🔧 Firmware headless (fork Bruce WiFi-first, board `hck`) — repo terpisah | PlatformIO · ESP32 |
+| **`.github/workflows/`** | CI: build APK, installer Windows — auto-rilis | GitHub Actions |
 
 **Kenapa ada `:core`?** Logika flashing (protokol ROM bootloader esptool) dan parser Bruce itu identik di HP maupun PC — jadi ditaruh di satu modul pure-Kotlin, dites 85x, dipake dua app. Yang beda cuma **transport** (USB-OTG vs COM port) dan **UI**.
 
@@ -105,7 +104,7 @@ cd android && ./gradlew assembleDebug
 cd android && ./gradlew :desktop:packageMsi        # installer
 cd android && ./gradlew :desktop:runDistributable  # jalanin langsung
 ```
-CI bikin semuanya otomatis: push ke `main` dengan bump `VERSION` → Release berisi APK + MSI + portable zip + firmware `.bin`.
+CI bikin semuanya otomatis: push ke `main` dengan bump `VERSION` → Release berisi APK + MSI + portable zip. Firmware `.bin` dirilis dari repo [`bbh-hck`](https://github.com/pratomobowo/bbh-hck) (app download default dari sana).
 
 ---
 
@@ -128,7 +127,7 @@ CI bikin semuanya otomatis: push ke `main` dengan bump `VERSION` → Release ber
 
 | Mode | Baud | Kenapa |
 |---|---|---|
-| **Remote** (firmware jalan) | `460800` | Firmware headless di-patch `Serial.begin(460800)` di CI; mirror layar gak lag. |
+| **Remote** (firmware jalan) | `460800` | Firmware `bbh-hck` bake `Serial.begin(460800)`; mirror layar gak lag. |
 | **Flash** (ROM bootloader) | `115200` → naik | Selalu sync di 115200 dulu, baru naik ke baud flash (default 460800). |
 
 ---
@@ -174,7 +173,7 @@ Semua pin bisa diubah dari menu Bruce: **Config › Set Device pins**. UART0 (GP
 
 ## ▓▓ LICENSE / CREDITS
 
-- **[Bruce](https://github.com/pr3y/Bruce)** (pr3y) — firmware yang di-remote. GPL. Patch di `firmware/patches/`, bukan fork penuh.
+- **[Bruce](https://github.com/pr3y/Bruce)** (pr3y) — firmware yang di-remote. GPL. Fork-nya: [`bbh-hck`](https://github.com/pratomobowo/bbh-hck).
 - [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT) — vendored di `android/usbserial/`.
 - [jSerialComm](https://github.com/Fazecast/jSerialComm) — transport COM port desktop.
 - JetBrains Mono & Orbitron (SIL OFL) — lihat `licenses/`.

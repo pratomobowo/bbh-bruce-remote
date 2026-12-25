@@ -112,7 +112,7 @@ data class Settings(
 ) {
     companion object {
         val DEFAULT_FIRMWARE_URL =
-            "https://github.com/${BuildConfig.FIRMWARE_REPO}/releases/latest/download/Bruce-esp32-headless.bin"
+            "https://github.com/${BuildConfig.FIRMWARE_REPO}/releases/latest/download/Bruce-hck.bin"
     }
 }
 

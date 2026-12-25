@@ -231,7 +231,7 @@ class UsbSerialLink(private val context: Context) {
 
         /**
          * Baud for the running firmware's serial CLI and screen mirror. The headless Bruce build raises
-         * Serial.begin() to this (see firmware/boards/esp32-headless), so the remote link must match.
+         * Serial.begin() to this (see bbh-hck boards/hck), so the remote link must match.
          * Stock Bruce uses 115200; keep these in step if you change one.
          */
         const val LINK_BAUD = 460800
